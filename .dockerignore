@@ -1,0 +1,15 @@
+# Keep secrets, local data and dev clutter out of the image build.
+.env
+.env.*
+!.env.example
+.git
+.github
+.venv
+data
+tests
+docs
+**/__pycache__
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.DS_Store
