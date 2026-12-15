@@ -21,7 +21,7 @@ in the call we already make for Finnish text and availability.
 
 ## Consequences
 
-- `make ingest` downloads about 650 MB instead of 1.7 GB, and the local run stays within
+- `make ingest` downloads about 770 MB instead of roughly 2 GB, and the local run stays within
   a few minutes.
 - No extra API calls: credits come in the same TMDB response.
 - People carry TMDB person ids, not IMDb `nm` ids. If IMDb person ids are needed later,
