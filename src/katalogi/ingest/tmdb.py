@@ -21,7 +21,7 @@ from katalogi.storage.mariadb import MariaDbStore
 
 log = structlog.get_logger(__name__)
 
-COLUMNS = ("media_type", "tmdb_id", "lookup_imdb_id", "payload", "fetched_at")
+COLUMNS = ("ingest_date", "media_type", "tmdb_id", "lookup_imdb_id", "payload", "fetched_at")
 SAVE_EVERY = 200
 # Tolerate a few titles failing (deleted upstream, persistent errors), not a broken run.
 MAX_FAILURE_RATIO = 0.05
@@ -142,7 +142,7 @@ def run(settings: Settings, store: MariaDbStore, client: TmdbClient, run_date: d
             elif result is None:
                 not_found += 1
             else:
-                buffer.append(result)
+                buffer.append((run_date, *result))
             if len(buffer) >= SAVE_EVERY:
                 saved += store.upsert("raw_tmdb_titles", COLUMNS, buffer)
                 buffer.clear()
