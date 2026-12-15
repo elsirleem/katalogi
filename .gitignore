@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.egg-info/
+
+# Tool caches
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Secrets and local config (commit .env.example only)
+.env
+.env.*
+!.env.example
+credentials*.json
+
+# Local data: API dumps, IMDb TSVs
+data/
+
+# Terraform (commit *.tfvars.example only)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
+
+# dbt
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
