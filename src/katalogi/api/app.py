@@ -1,0 +1,53 @@
+"""FastAPI application factory. Run with: uvicorn katalogi.api.app:create_app --factory"""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI
+
+from katalogi import __version__
+from katalogi.api.deps import request_context, require_api_key
+from katalogi.api.errors import install_error_handlers
+from katalogi.api.routes import health_router, titles_router
+from katalogi.config import Settings, get_settings
+from katalogi.log import configure_logging
+from katalogi.serving.mongo import MongoTitleRepository, TitleRepository
+
+DESCRIPTION = """
+Golden records for movies and series, merged from TMDB, IMDb and Wikidata.
+
+Send your key in the `X-API-Key` header. Every response carries an `X-Request-ID`;
+send your own to correlate logs.
+"""
+
+
+def create_app(
+    settings: Settings | None = None, repository: TitleRepository | None = None
+) -> FastAPI:
+    settings = settings or get_settings()
+    if not settings.api_key.get_secret_value():
+        raise RuntimeError("API_KEY is not set: the API will not start without one")
+    configure_logging(settings.log_level, settings.log_format)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if repository is not None:  # injected (tests)
+            app.state.repository = repository
+            yield
+            return
+        mongo = MongoTitleRepository.from_settings(settings)
+        app.state.repository = mongo
+        try:
+            yield
+        finally:
+            mongo.close()
+
+    app = FastAPI(
+        title="Katalogi API", version=__version__, description=DESCRIPTION, lifespan=lifespan
+    )
+    app.state.settings = settings
+    app.middleware("http")(request_context)
+    install_error_handlers(app)
+    app.include_router(health_router)
+    app.include_router(titles_router, dependencies=[Depends(require_api_key)])
+    return app
