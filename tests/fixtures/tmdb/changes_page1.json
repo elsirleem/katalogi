@@ -1,0 +1,22 @@
+{
+  "results": [
+    {
+      "id": 1878491,
+      "adult": false,
+      "softcore": false
+    },
+    {
+      "id": 345,
+      "adult": false,
+      "softcore": false
+    },
+    {
+      "id": 1489221,
+      "adult": false,
+      "softcore": false
+    }
+  ],
+  "page": 1,
+  "total_pages": 2,
+  "total_results": 5
+}
