@@ -36,6 +36,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     DBT_PROFILES_DIR=/dbt \
     DBT_LOG_FORMAT=json \
+    DBT_USE_COLORS=false \
     DBT_SEND_ANONYMOUS_USAGE_STATS=false
 
 CMD ["dbt", "build"]
