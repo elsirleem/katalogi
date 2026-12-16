@@ -1,0 +1,26 @@
+version: 2
+
+models:
+  - name: stg_imdb__titles
+    description: In-scope IMDb titles with rating and Finnish title, as of the run date.
+    columns:
+      - name: imdb_id
+        data_tests: [unique, not_null]
+      - name: type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [movie, series]
+  - name: stg_wikidata__ids
+    description: Wikidata cross-reference ids, as of the run date.
+    columns:
+      - name: qid
+        data_tests: [not_null]
+      - name: imdb_id
+        data_tests: [not_null]
+  - name: stg_tmdb__titles
+    description: Current TMDB version of each in-scope title, parsed.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [media_type, tmdb_id]
