@@ -14,7 +14,9 @@ from katalogi.events import EventPublisher, NullPublisher, PubSubPublisher
 from katalogi.ingest import imdb as imdb_ingest
 from katalogi.ingest import tmdb as tmdb_ingest
 from katalogi.ingest import wikidata as wikidata_ingest
+from katalogi.marts import golden_titles_table
 from katalogi.matching import build as build_job
+from katalogi.serving import publish as publish_job
 from katalogi.serving.mongo import MongoTitleRepository
 from katalogi.sources.imdb import ImdbDatasets
 from katalogi.sources.tmdb import TmdbClient
@@ -88,10 +90,27 @@ def build(settings: Settings, run_date: date) -> None:
         build_job.run(settings, store, repository, run_date)
 
 
-# In run order. Wikidata goes before TMDB because it supplies most TMDB ids.
+def publish(settings: Settings, run_date: date) -> None:
+    if not settings.gcp_project_id:
+        raise RuntimeError("publish reads the BigQuery marts: set GCP_PROJECT_ID")
+    from google.cloud import bigquery  # only cloud runs need the GCP clients
+
+    client = bigquery.Client(project=settings.gcp_project_id, location=settings.gcp_location)
+    table = golden_titles_table(settings.gcp_project_id, settings.bigquery_marts_dataset)
+    try:
+        with MongoTitleRepository.from_settings(settings) as repository:
+            publish_job.run(client, table, repository)
+    finally:
+        client.close()  # type: ignore[no-untyped-call]
+
+
 STEPS: dict[str, tuple[Step, str]] = {
     "ingest-imdb": (ingest_imdb, "Download IMDb dumps and load in-scope titles"),
     "ingest-wikidata": (ingest_wikidata, "Look up Wikidata ids for those titles"),
     "ingest-tmdb": (ingest_tmdb, "Fetch TMDB details (Finnish text, people, availability)"),
     "build": (build, "Local only: match sources and publish golden records to MongoDB"),
+    "publish": (publish, "Cloud only: copy marts.golden_titles (built by dbt) to MongoDB"),
 }
+# `katalogi run`: the local pipeline. Wikidata goes before TMDB: it supplies most TMDB ids.
+# In the cloud, a workflow runs the ingest steps, then dbt, then publish (docs/adr/0007).
+LOCAL_RUN = ("ingest-imdb", "ingest-wikidata", "ingest-tmdb", "build")
