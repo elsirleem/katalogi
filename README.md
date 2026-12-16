@@ -2,7 +2,7 @@
 
 Unified movie and series metadata platform. Katalogi ingests TMDB, IMDb and Wikidata, matches the same title across all three into one golden record, and serves it through a REST API. It starts as a local Docker stack and is then migrated to GCP with Terraform.
 
-> **Status:** Phase 1 (local "on-prem" platform). The full brief and build phases are in [CLAUDE.md](CLAUDE.md).
+> **Status:** Phase 2 (Terraform foundation on GCP). The local platform from Phase 1 runs as before. The full brief and build phases are in [CLAUDE.md](CLAUDE.md).
 
 ## How it works (Phase 1)
 
@@ -44,6 +44,16 @@ curl -s -H "X-API-Key: $KEY" http://127.0.0.1:8000/titles/by-external/imdb/tt011
 | `GET /titles/by-external/{source}/{id}` | Lookup by `imdb`, `wikidata`, `tmdb_movie` or `tmdb_tv` id |
 
 `make down` stops everything; data stays in Docker volumes.
+
+## Cloud infrastructure
+
+All GCP infrastructure is in [Terraform](terraform/README.md), region `europe-north1`:
+
+- **`terraform/bootstrap`:** remote state bucket, keyless GitHub Actions access through Workload Identity Federation, a read-only CI identity, and a €10/month billing budget with alerts.
+- **`terraform/envs/dev`:** raw-zone bucket, BigQuery datasets per dbt layer, the `title-changed` Pub/Sub topic feeding BigQuery, and Secret Manager secrets.
+- **CI:** every pull request that touches `terraform/` is validated and planned against dev. Applies are run by a person ([ADR-0006](docs/adr/0006-terraform-layout-and-ci.md)).
+
+No service-account keys exist anywhere.
 
 ## Development
 
