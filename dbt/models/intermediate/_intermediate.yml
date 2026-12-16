@@ -31,3 +31,43 @@ models:
       - unique_combination:
           arguments:
             columns: [media_type, tmdb_id]
+
+unit_tests:
+  # The same cases as tests/unit/matching/test_fuzzy.py, so both builds decide alike.
+  - name: fuzzy_matches_decide_like_the_python_matcher
+    model: int_fuzzy_matches
+    given:
+      - input: ref('int_tmdb_id_links')
+        rows:
+          - {media_type: movie, tmdb_id: 100, imdb_id: null, outcome: no_id_link}
+          - {media_type: movie, tmdb_id: 200, imdb_id: null, outcome: no_id_link}
+          - {media_type: tv, tmdb_id: 300, imdb_id: null, outcome: no_id_link}
+          - {media_type: movie, tmdb_id: 400, imdb_id: null, outcome: no_id_link}
+          - {media_type: movie, tmdb_id: 500, imdb_id: null, outcome: no_id_link}
+          - {media_type: movie, tmdb_id: 600, imdb_id: null, outcome: no_id_link}
+          - {media_type: movie, tmdb_id: 700, imdb_id: tt0, outcome: linked}
+      - input: ref('stg_imdb__titles')
+        rows:
+          # tt0 is identical to tt1 and sorts first, but an id link already claimed it.
+          - {imdb_id: tt0, type: movie, primary_title: Amélie, year: 2001, runtime_min: 122}
+          - {imdb_id: tt1, type: movie, primary_title: Amélie, year: 2001, runtime_min: 122}
+          - {imdb_id: tt2, type: movie, primary_title: Amazing Grace, year: 2001, runtime_min: 118}
+          - {imdb_id: tt3, type: movie, primary_title: Amélie, year: 1990, runtime_min: 122}
+          - {imdb_id: tt4, type: movie, primary_title: Spirited Away, year: 2001, runtime_min: 125}
+      - input: ref('stg_tmdb__titles')
+        rows:
+          - {media_type: movie, tmdb_id: 100, type: movie, title_en: Amelie, year: 2001, runtime_min: 122}
+          - {media_type: movie, tmdb_id: 200, type: movie, title_en: AMELIE!, year: 2001, runtime_min: 122}
+          - {media_type: tv, tmdb_id: 300, type: series, title_en: Amelie, year: 2001, runtime_min: null}
+          - {media_type: movie, tmdb_id: 400, type: movie, title_en: Amelie, year: 2001, runtime_min: 140}
+          - {media_type: movie, tmdb_id: 500, type: movie, title_en: Amélie from Montmartre, year: 2001, runtime_min: 122}
+          - {media_type: movie, tmdb_id: 600, type: movie, title_en: Spirited Away, year: 2002, runtime_min: 125}
+          - {media_type: movie, tmdb_id: 700, type: movie, title_en: Amelie, year: 2001, runtime_min: 122}
+    expect:
+      rows:
+        - {media_type: movie, tmdb_id: 100, best_candidate: tt1, outcome: matched}
+        - {media_type: movie, tmdb_id: 200, best_candidate: tt1, outcome: duplicate_link}
+        - {media_type: tv, tmdb_id: 300, best_candidate: null, outcome: no_candidate}
+        - {media_type: movie, tmdb_id: 400, best_candidate: null, outcome: no_candidate}
+        - {media_type: movie, tmdb_id: 500, best_candidate: tt1, outcome: low_confidence}
+        - {media_type: movie, tmdb_id: 600, best_candidate: tt4, outcome: matched}
