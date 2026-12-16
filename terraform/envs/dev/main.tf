@@ -8,6 +8,15 @@ locals {
     managed_by = "terraform"
   }
 
+  # Raw tables and their clustering columns. Schemas: schemas/raw/<name>.json.
+  raw_tables = {
+    imdb_title_basics  = ["tconst"]
+    imdb_title_ratings = ["tconst"]
+    imdb_title_akas    = ["title_id"]
+    wikidata_ids       = ["imdb_id"]
+    tmdb_titles        = ["media_type", "tmdb_id"]
+  }
+
   apis = [
     "bigquery.googleapis.com",
     "pubsub.googleapis.com",
@@ -57,31 +66,35 @@ module "bigquery" {
     marts        = { description = "Golden titles and embeddings served to the API (dbt marts)." }
   }
 
+  # Raw tables mirror the local MariaDB raw tables, one partition per ingest date.
+  # Every query must filter on ingest_date, so nothing scans all history by accident.
+  table_deletion_protection = false
+  tables = merge(
+    {
+      for name, cluster in local.raw_tables : "raw.${name}" => {
+        description              = "Raw ${replace(name, "_", " ")}, as ingested. Partitioned by ingest_date."
+        schema                   = file("${path.module}/schemas/raw/${name}.json")
+        partition_field          = "ingest_date"
+        clustering               = cluster
+        require_partition_filter = true
+      }
+    },
+    {
+      # Every title-changed event lands here, unchanged, via a BigQuery subscription.
+      "raw.title_change_events" = {
+        description     = "Pub/Sub title-changed messages, one row per message."
+        schema          = file("${path.module}/schemas/raw/title_change_events.json")
+        partition_field = "publish_time"
+      }
+    },
+  )
+
   depends_on = [google_project_service.apis]
 }
 
-# Every title-changed event lands here, unchanged, via a BigQuery subscription.
-resource "google_bigquery_table" "title_change_events" {
-  project             = var.project_id
-  dataset_id          = module.bigquery.dataset_ids["raw"]
-  table_id            = "title_change_events"
-  description         = "Pub/Sub title-changed messages, one row per message."
-  deletion_protection = false
-  labels              = local.labels
-
-  time_partitioning {
-    type  = "DAY"
-    field = "publish_time"
-  }
-
-  # Columns Pub/Sub fills when write_metadata is on.
-  schema = jsonencode([
-    { name = "subscription_name", type = "STRING", mode = "NULLABLE" },
-    { name = "message_id", type = "STRING", mode = "NULLABLE" },
-    { name = "publish_time", type = "TIMESTAMP", mode = "NULLABLE" },
-    { name = "data", type = "STRING", mode = "NULLABLE", description = "Event body (JSON text)" },
-    { name = "attributes", type = "STRING", mode = "NULLABLE" },
-  ])
+moved {
+  from = google_bigquery_table.title_change_events
+  to   = module.bigquery.google_bigquery_table.this["raw.title_change_events"]
 }
 
 # --- Events -------------------------------------------------------------------
@@ -96,7 +109,7 @@ module "title_changed" {
   bigquery_subscription = {
     name       = "title-changed-to-bigquery"
     dataset_id = module.bigquery.dataset_ids["raw"]
-    table_id   = google_bigquery_table.title_change_events.table_id
+    table_id   = module.bigquery.table_ids["raw.title_change_events"]
   }
 
   depends_on = [google_project_service.apis]

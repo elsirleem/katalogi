@@ -26,3 +26,25 @@ variable "labels" {
   type        = map(string)
   default     = {}
 }
+
+variable "tables" {
+  description = <<-EOT
+    Tables to create, keyed "<dataset key>.<table id>". `schema` is a BigQuery JSON schema.
+    `partition_field` adds daily partitioning on that DATE or TIMESTAMP column, and
+    `require_partition_filter` makes every query name the partitions it reads.
+  EOT
+  type = map(object({
+    description              = string
+    schema                   = string
+    partition_field          = optional(string)
+    clustering               = optional(list(string), [])
+    require_partition_filter = optional(bool, false)
+  }))
+  default = {}
+}
+
+variable "table_deletion_protection" {
+  description = "Stop Terraform from deleting tables. Turn off in dev so `terraform destroy` works."
+  type        = bool
+  default     = true
+}
