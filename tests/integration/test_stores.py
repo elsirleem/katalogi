@@ -12,6 +12,7 @@ from katalogi.config import Settings
 from katalogi.ingest.tmdb import COLUMNS as TMDB_COLUMNS
 from katalogi.ingest.wikidata import COLUMNS as WIKIDATA_COLUMNS
 from katalogi.serving.mongo import Document, MongoTitleRepository
+from katalogi.sources.tmdb import TmdbRef
 from katalogi.storage.mariadb import MariaDbStore
 from tests.unit.api.test_api import SHAWSHANK
 
@@ -77,19 +78,19 @@ def test_failed_replace_keeps_the_previous_rows(store: MariaDbStore) -> None:
     assert wikidata_rows(store) == ["Q1"]
 
 
-def test_tmdb_upsert_overwrites_by_key(store: MariaDbStore) -> None:
+def test_tmdb_append_overwrites_by_key_and_stores_payload_as_json(store: MariaDbStore) -> None:
     fetched = datetime(2026, 12, 15)
 
     def row(title: str) -> tuple[object, ...]:
-        return (PARTITION, "movie", 278, "tt0111161", json.dumps({"title": title}), fetched)
+        return ("movie", 278, "tt0111161", {"title": title}, fetched)
 
-    store.upsert("raw_tmdb_titles", TMDB_COLUMNS, [row("old")])
-    store.upsert("raw_tmdb_titles", TMDB_COLUMNS, [row("new")])
+    store.append("raw_tmdb_titles", PARTITION, TMDB_COLUMNS, [row("old")])
+    store.append("raw_tmdb_titles", PARTITION, TMDB_COLUMNS, [row("new")])
 
-    rows = store.fetch_all(
-        "SELECT payload FROM raw_tmdb_titles WHERE ingest_date = %s", (PARTITION,)
-    )
+    rows = store.read_partition("raw_tmdb_titles", PARTITION, ("payload",))
     assert [json.loads(r["payload"])["title"] for r in rows] == ["new"]
+    refs = store.latest_tmdb_refs(before=date(1900, 1, 2))
+    assert refs["tt0111161"] == TmdbRef("movie", 278)
 
 
 def test_mongo_upsert_is_idempotent_and_lookups_work(repository: MongoTitleRepository) -> None:

@@ -31,3 +31,13 @@ def test_secrets_are_not_shown_in_repr(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TMDB_READ_ACCESS_TOKEN", "eyJ-very-secret")
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
     assert "eyJ-very-secret" not in repr(settings)
+
+
+def test_gcp_backend_needs_a_project_and_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STORAGE_BACKEND", "gcp")
+    with pytest.raises(ValueError, match="GCP_PROJECT_ID and RAW_BUCKET"):
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+    monkeypatch.setenv("GCP_PROJECT_ID", "katalogi-dev")
+    monkeypatch.setenv("RAW_BUCKET", "katalogi-dev-raw")
+    assert Settings(_env_file=None).raw_bucket == "katalogi-dev-raw"  # type: ignore[call-arg]
