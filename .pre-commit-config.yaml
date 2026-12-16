@@ -27,3 +27,11 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
+
+      # Needs the terraform CLI on PATH.
+      - id: terraform-fmt
+        name: terraform fmt
+        entry: terraform fmt -recursive terraform
+        language: system
+        files: \.tf$
+        pass_filenames: false

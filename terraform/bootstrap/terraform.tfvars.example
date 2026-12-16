@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. None of these values are secret.
+project_id           = "katalogi-dev"
+billing_account_id   = "XXXXXX-XXXXXX-XXXXXX" # gcloud billing accounts list
+github_repository    = "elsirleem/katalogi"
+github_repository_id = "1498301497" # gh api repos/elsirleem/katalogi --jq .id
+monthly_budget       = 10
+budget_currency      = "EUR"
