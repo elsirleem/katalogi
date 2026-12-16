@@ -33,6 +33,7 @@ crash.log
 dbt/target/
 dbt/dbt_packages/
 dbt/logs/
+dbt/.user.yml
 
 # OS and editors
 .DS_Store

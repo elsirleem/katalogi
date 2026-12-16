@@ -2,7 +2,7 @@
 
 Unified movie and series metadata platform. Katalogi ingests TMDB, IMDb and Wikidata, matches the same title across all three into one golden record, and serves it through a REST API. It starts as a local Docker stack and is then migrated to GCP with Terraform.
 
-> **Status:** Phase 2 (Terraform foundation on GCP). The local platform from Phase 1 runs as before. The full brief and build phases are in [CLAUDE.md](CLAUDE.md).
+> **Status:** Phase 3 (migration to GCP). The local platform from Phase 1 runs as before; the same pipeline now also runs on GCP ([docs/MIGRATION.md](docs/MIGRATION.md)). The full brief and build phases are in [CLAUDE.md](CLAUDE.md).
 
 ## How it works (Phase 1)
 
@@ -45,13 +45,30 @@ curl -s -H "X-API-Key: $KEY" http://127.0.0.1:8000/titles/by-external/imdb/tt011
 
 `make down` stops everything; data stays in Docker volumes.
 
+## On GCP (Phase 3)
+
+```
+Cloud Scheduler 03:00 ─▶ Workflows "daily-pipeline", one Cloud Run job after another:
+  ingest-imdb ─▶ ingest-wikidata ─▶ ingest-tmdb ─▶ transform (dbt) ─▶ publish
+       │                                  │              │                │
+       └──── GCS raw/{source}/{date}/ ────┤     BigQuery raw ─▶ staging ─▶ intermediate ─▶ marts.golden_titles
+             + BigQuery raw.* partitions  │                                                       │
+                                          └─▶ Pub/Sub title-changed ─┬─▶ raw.title_change_events  ▼
+                                                                     └─▶ serving-sync ─▶ MongoDB Atlas
+```
+
+- **Same ingest code, cloud storage:** with `STORAGE_BACKEND=gcp` the jobs write gzipped NDJSON to the raw bucket and load it into date-partitioned BigQuery tables. TMDB is incremental: only titles its `/changes` feed lists are refetched, and each one is announced as a `title-changed` event.
+- **Entity resolution in dbt:** the Python matching rules, ported to SQL (`dbt/`). The cloud build matches the local one exactly on this dataset; the fuzzy path is stress-tested against Python to bound the tolerance ([docs/MIGRATION.md](docs/MIGRATION.md)).
+- **Batch + events:** `publish` copies the day's golden records to Atlas; between builds, `serving-sync` applies TMDB changes from the events, newest wins ([ADR-0003](docs/adr/0003-batch-and-event-hybrid.md)).
+- **One identity per workload**, each with roles on the resources it touches; secrets from Secret Manager, read at start.
+
 ## Cloud infrastructure
 
-All GCP infrastructure is in [Terraform](terraform/README.md), region `europe-north1`:
+All GCP infrastructure, and the Atlas cluster, is in [Terraform](terraform/README.md), region `europe-north1`:
 
-- **`terraform/bootstrap`:** remote state bucket, keyless GitHub Actions access through Workload Identity Federation, a read-only CI identity, and a €10/month billing budget with alerts.
-- **`terraform/envs/dev`:** raw-zone bucket, BigQuery datasets per dbt layer, the `title-changed` Pub/Sub topic feeding BigQuery, and Secret Manager secrets.
-- **CI:** every pull request that touches `terraform/` is validated and planned against dev. Applies are run by a person ([ADR-0006](docs/adr/0006-terraform-layout-and-ci.md)).
+- **`terraform/bootstrap`:** remote state bucket, keyless GitHub Actions access through Workload Identity Federation, a read-only CI identity, a deploy identity only `deploy.yml` on `main` can use, and a €10/month billing budget with alerts.
+- **`terraform/envs/dev`:** raw-zone bucket, BigQuery datasets per dbt layer, Pub/Sub, Secret Manager, Artifact Registry, the Cloud Run jobs and service, the daily workflow and its schedule, and MongoDB Atlas.
+- **CI:** every pull request that touches `terraform/` is validated and planned against dev; applies are run by a person ([ADR-0006](docs/adr/0006-terraform-layout-and-ci.md)). Every merge to `main` that changes code builds the images and rolls them out (`make deploy-dev` does the same by hand).
 
 No service-account keys exist anywhere.
 

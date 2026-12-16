@@ -1,0 +1,14 @@
+# dbt has its own environment and lock file: its dependencies (e.g. tenacity via
+# google-cloud-aiplatform) conflict with the app's, and it ships as a separate image.
+[project]
+name = "katalogi-dbt"
+version = "0.1.0"
+description = "dbt project for Katalogi: raw -> staging -> intermediate -> marts in BigQuery."
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "dbt-core>=1.12.8",
+    "dbt-bigquery>=1.12.5",
+]
+
+[tool.uv]
+package = false

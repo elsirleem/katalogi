@@ -1,3 +1,5 @@
 # Copy to terraform.tfvars (git-ignored). In CI these come from GitHub repository variables.
 project_id = "katalogi-dev"
 region     = "europe-north1"
+# Not secret, but kept out of the repo like the rest: or export TF_VAR_atlas_org_id.
+# atlas_org_id = "<Atlas organization id>"

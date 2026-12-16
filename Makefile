@@ -1,8 +1,13 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format test test-integration up ingest logs down tf-fmt tf-validate plan-dev
+.PHONY: help install lint format test test-integration up ingest logs down tf-fmt tf-validate plan-dev apply-dev deploy-dev pipeline-dev
 
 # Terraform roots and modules that tf-validate checks.
 TF_DIRS := terraform/bootstrap terraform/envs/dev $(wildcard terraform/modules/*)
+
+DEV_PROJECT ?= katalogi-dev
+DEV_REGION ?= europe-north1
+# Terraform for dev also manages MongoDB Atlas: its service account comes from .env.
+ATLAS_ENV = set -a && . ./.env && set +a && export TF_VAR_atlas_org_id="$$MONGODB_ATLAS_ORG_ID"
 
 help: ## List available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-17s %s\n", $$1, $$2}'
@@ -50,6 +55,16 @@ tf-validate: ## Check Terraform formatting and validate every root and module (n
 		terraform -chdir=$$dir validate -no-color || exit 1; \
 	done
 
-plan-dev: ## terraform plan for envs/dev (needs gcloud application-default login)
+plan-dev: ## terraform plan for envs/dev, saved for apply-dev (needs gcloud ADC + Atlas vars in .env)
 	terraform -chdir=terraform/envs/dev init -input=false
-	terraform -chdir=terraform/envs/dev plan -input=false
+	@$(ATLAS_ENV) && terraform -chdir=terraform/envs/dev plan -input=false -out=dev.tfplan
+
+apply-dev: ## Apply exactly the plan plan-dev saved: review it first
+	@$(ATLAS_ENV) && terraform -chdir=terraform/envs/dev apply -input=false dev.tfplan
+
+deploy-dev: ## Build, push and roll out the images to dev (what CI does on merge to main)
+	PROJECT_ID=$(DEV_PROJECT) REGION=$(DEV_REGION) scripts/deploy.sh
+
+pipeline-dev: ## Run the daily pipeline in dev now and wait (DATE=YYYY-MM-DD for another day)
+	gcloud workflows run daily-pipeline --project=$(DEV_PROJECT) --location=$(DEV_REGION) \
+		--data='$(if $(DATE),{"run_date": "$(DATE)"},{})'

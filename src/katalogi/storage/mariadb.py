@@ -4,7 +4,6 @@ Re-running a job for the same date replaces that date's partition in one transac
 so runs are idempotent and earlier dates are never touched.
 """
 
-import re
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import date
 from itertools import batched
@@ -14,6 +13,8 @@ import pymysql
 import pymysql.cursors
 
 from katalogi.config import Settings
+from katalogi.sources.tmdb import MediaType, TmdbRef
+from katalogi.storage.base import RawTable, check_identifiers, to_json_text
 
 Table = Literal[
     "raw_imdb_title_basics",
@@ -24,7 +25,6 @@ Table = Literal[
     "match_rejects",
 ]
 _TABLES: frozenset[str] = frozenset(get_args(Table))
-_IDENTIFIER = re.compile(r"^[a-z_]+$")
 
 _TABLE_OPTIONS = "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 
@@ -100,12 +100,16 @@ if TYPE_CHECKING:  # the connection class is only generic in the type stubs
 
 
 def _check(table: str, columns: Sequence[str] = ()) -> None:
-    """Table and column names are interpolated into SQL, so only known identifiers pass."""
-    if table not in _TABLES:
-        raise ValueError(f"Unknown table: {table}")
-    for column in columns:
-        if not _IDENTIFIER.match(column):
-            raise ValueError(f"Bad column name: {column}")
+    check_identifiers(table, columns, _TABLES)
+
+
+def _db_value(value: Any) -> Any:
+    """Dicts and lists (e.g. a TMDB payload) are stored as JSON text."""
+    return to_json_text(value) if isinstance(value, dict | list) else value
+
+
+def _db_row(row: Sequence[Any]) -> tuple[Any, ...]:
+    return tuple(_db_value(v) for v in row)
 
 
 class MariaDbStore:
@@ -154,7 +158,7 @@ class MariaDbStore:
                     (partition,),
                 )
                 for batch in batched(rows, batch_size):
-                    cur.executemany(insert, [(partition, *row) for row in batch])
+                    cur.executemany(insert, [(partition, *_db_row(row)) for row in batch])
                     written += len(batch)
             self._conn.commit()
         except BaseException:
@@ -171,12 +175,41 @@ class MariaDbStore:
         sql = f"{_insert_sql(table, columns)} ON DUPLICATE KEY UPDATE {updates}"
         try:
             with self._conn.cursor() as cur:
-                cur.executemany(sql, rows)
+                cur.executemany(sql, [_db_row(row) for row in rows])
             self._conn.commit()
         except BaseException:
             self._conn.rollback()
             raise
         return len(rows)
+
+    def append(
+        self,
+        table: RawTable,
+        partition: date,
+        columns: Sequence[str],
+        rows: Sequence[Sequence[Any]],
+    ) -> int:
+        """Rows with the same primary key are overwritten, so a resumed job can't duplicate."""
+        return self.upsert(table, ["ingest_date", *columns], [(partition, *row) for row in rows])
+
+    def read_partition(
+        self, table: RawTable, partition: date, columns: Sequence[str]
+    ) -> list[dict[str, Any]]:
+        _check(table, columns)
+        sql = f"SELECT {', '.join(columns)} FROM {table} WHERE ingest_date = %s"  # noqa: S608
+        return self.fetch_all(sql, (partition,))
+
+    def latest_tmdb_refs(self, before: date) -> dict[str, TmdbRef]:
+        refs: dict[str, TmdbRef] = {}
+        for row in self.iter_rows(
+            "SELECT lookup_imdb_id, media_type, tmdb_id FROM raw_tmdb_titles "
+            "WHERE ingest_date < %s AND lookup_imdb_id IS NOT NULL "
+            "ORDER BY ingest_date, fetched_at",
+            (before,),
+        ):  # oldest first, so the newest fetch per IMDb id wins
+            media = cast(MediaType, row["media_type"])
+            refs[row["lookup_imdb_id"]] = TmdbRef(media, int(row["tmdb_id"]))
+        return refs
 
     def latest_partition(
         self, table: Table, on_or_before: date, *, partition_column: str = "ingest_date"

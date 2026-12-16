@@ -40,3 +40,33 @@ resource "google_pubsub_subscription" "bigquery" {
 
   depends_on = [google_bigquery_table_iam_member.pubsub_writer]
 }
+
+# Pushes each message to an HTTPS endpoint (e.g. a Cloud Run service) with an OIDC token for
+# the given service account. A non-2xx answer is retried with exponential backoff.
+resource "google_pubsub_subscription" "push" {
+  count   = var.push_subscription == null ? 0 : 1
+  project = var.project_id
+  name    = var.push_subscription.name
+  topic   = google_pubsub_topic.this.id
+  labels  = var.labels
+
+  ack_deadline_seconds       = var.push_subscription.ack_deadline_seconds
+  message_retention_duration = var.message_retention_duration
+
+  push_config {
+    push_endpoint = var.push_subscription.endpoint
+    oidc_token {
+      service_account_email = var.push_subscription.service_account_email
+      audience              = var.push_subscription.audience
+    }
+  }
+
+  retry_policy {
+    minimum_backoff = "10s"
+    maximum_backoff = "600s"
+  }
+
+  expiration_policy {
+    ttl = "" # never expire, even when idle
+  }
+}

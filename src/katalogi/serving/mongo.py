@@ -1,6 +1,7 @@
 """MongoDB serving store: golden records keyed by katalogi_id."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from datetime import datetime
 from itertools import batched
 from typing import Any, Literal, Protocol, Self
 
@@ -8,7 +9,7 @@ from pymongo import ASCENDING, MongoClient, ReplaceOne
 from pymongo.collection import Collection
 
 from katalogi.config import Settings
-from katalogi.models import GoldenTitle
+from katalogi.models import GoldenTitle, TitleType
 
 ExternalSource = Literal["imdb", "wikidata", "tmdb_movie", "tmdb_tv"]
 Document = dict[str, Any]
@@ -72,11 +73,31 @@ class MongoTitleRepository:
             written += len(ops)
         return written
 
+    def apply_tmdb_update(
+        self, title_type: TitleType, tmdb_id: int, fetched_at: datetime, fields: Document
+    ) -> bool:
+        """Set fields on the record for a TMDB title, unless the record is newer than the update.
+
+        One atomic conditional update, so a late or repeated event can't overwrite newer data.
+        Returns whether a record was updated.
+        """
+        result = self._titles.update_one(
+            {"type": title_type, "ids.tmdb": tmdb_id, "lineage.updated_at": {"$lt": fetched_at}},
+            {"$set": {**fields, "lineage.updated_at": fetched_at}},
+        )
+        return result.matched_count == 1
+
     def get(self, katalogi_id: str) -> GoldenTitle | None:
         return _from_document(self._titles.find_one({"_id": katalogi_id}))
 
     def get_by_external(self, source: ExternalSource, external_id: str) -> GoldenTitle | None:
         return _from_document(self._titles.find_one(external_filter(source, external_id)))
+
+    def iter_all(self) -> Iterator[GoldenTitle]:
+        for doc in self._titles.find({}).sort("_id", ASCENDING):
+            title = _from_document(doc)
+            if title is not None:
+                yield title
 
     def count(self) -> int:
         return self._titles.count_documents({})

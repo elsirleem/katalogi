@@ -7,25 +7,22 @@ import structlog
 
 from katalogi.config import Settings
 from katalogi.sources.wikidata import WikidataClient, WikidataIds
-from katalogi.storage.mariadb import MariaDbStore
+from katalogi.storage.base import RawStore
 
 log = structlog.get_logger(__name__)
 
 COLUMNS = ("wikidata_qid", "imdb_id", "tmdb_movie_id", "tmdb_tv_id", "countries")
 
 
-def candidate_imdb_ids(store: MariaDbStore, run_date: date) -> list[str]:
+def candidate_imdb_ids(store: RawStore, run_date: date) -> list[str]:
     imdb_date = store.latest_partition("raw_imdb_title_basics", run_date)
     if imdb_date is None:
         raise RuntimeError(f"No IMDb data on or before {run_date}: run ingest-imdb first")
-    rows = store.fetch_all(
-        "SELECT tconst FROM raw_imdb_title_basics WHERE ingest_date = %s ORDER BY tconst",
-        (imdb_date,),
-    )
-    return [r["tconst"] for r in rows]
+    rows = store.read_partition("raw_imdb_title_basics", imdb_date, ("tconst",))
+    return sorted(r["tconst"] for r in rows)
 
 
-def run(settings: Settings, store: MariaDbStore, client: WikidataClient, run_date: date) -> int:
+def run(settings: Settings, store: RawStore, client: WikidataClient, run_date: date) -> int:
     imdb_ids = candidate_imdb_ids(store, run_date)
     found: list[WikidataIds] = []
     looked_up = 0

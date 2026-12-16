@@ -1,0 +1,11 @@
+[
+  {"name": "ingest_date", "type": "DATE", "mode": "REQUIRED", "description": "Day the IMDb dumps were downloaded."},
+  {"name": "title_id", "type": "STRING", "mode": "REQUIRED", "description": "IMDb title id. Only Finnish (region FI) akas of in-scope titles are kept."},
+  {"name": "ordering", "type": "INTEGER", "mode": "REQUIRED"},
+  {"name": "title", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "region", "type": "STRING", "mode": "NULLABLE"},
+  {"name": "language", "type": "STRING", "mode": "NULLABLE"},
+  {"name": "types", "type": "STRING", "mode": "NULLABLE", "description": "e.g. imdbDisplay, alternative."},
+  {"name": "attributes", "type": "STRING", "mode": "NULLABLE"},
+  {"name": "is_original_title", "type": "INTEGER", "mode": "NULLABLE"}
+]
