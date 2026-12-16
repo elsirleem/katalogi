@@ -1,0 +1,51 @@
+{
+  "head": {
+    "vars": [
+      "item",
+      "imdb",
+      "tmdbMovie",
+      "tmdbTv",
+      "countries"
+    ]
+  },
+  "results": {
+    "bindings": [
+      {
+        "item": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q172241"
+        },
+        "imdb": {
+          "type": "literal",
+          "value": "tt0111161"
+        },
+        "tmdbMovie": {
+          "type": "literal",
+          "value": "278"
+        },
+        "countries": {
+          "type": "literal",
+          "value": "US"
+        }
+      },
+      {
+        "item": {
+          "type": "uri",
+          "value": "http://www.wikidata.org/entity/Q1079"
+        },
+        "imdb": {
+          "type": "literal",
+          "value": "tt0903747"
+        },
+        "countries": {
+          "type": "literal",
+          "value": "US"
+        },
+        "tmdbTv": {
+          "type": "literal",
+          "value": "1396"
+        }
+      }
+    ]
+  }
+}

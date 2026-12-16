@@ -7,7 +7,21 @@ authors = [
     { name = "Salim Lawal", email = "salimklawal@gmail.com" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "fastapi>=0.168.1",
+    "httpx>=0.29.0",
+    "polars>=2.2.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "pymongo>=4.20.3",
+    "pymysql>=1.2.4",
+    "structlog>=26.1.0",
+    "tenacity>=9.2.1",
+    "uvicorn>=0.57.0",
+]
+
+[project.scripts]
+katalogi = "katalogi.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.15,<0.14.0"]
@@ -15,10 +29,12 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.18.1",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "ruff>=0.17.7",
+    "types-pymysql>=1.2.4.20261204",
 ]
 
 [tool.ruff]
@@ -51,7 +67,7 @@ mypy_path = "src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["-ra", "--strict-markers", "--strict-config"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "-m", "not integration"]
 markers = [
-    "integration: needs running services (docker compose or a cloud env); skipped in unit runs",
+    "integration: needs the local databases (`make up`); run with `make test-integration`",
 ]

@@ -1,0 +1,50 @@
+"""Command line: ``katalogi run`` for the whole pipeline, or one step by name."""
+
+import argparse
+import time
+from collections.abc import Sequence
+from datetime import UTC, date, datetime
+
+import structlog
+
+from katalogi.config import get_settings
+from katalogi.log import configure_logging
+from katalogi.pipeline import STEPS
+
+log = structlog.get_logger("katalogi.cli")
+
+
+def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--date",
+        type=date.fromisoformat,
+        default=None,
+        help="run date, YYYY-MM-DD (default: today in UTC). Re-running a date replaces its data.",
+    )
+    parser = argparse.ArgumentParser(prog="katalogi", description="Katalogi pipeline jobs.")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    commands.add_parser("run", parents=[common], help="every step below, in order")
+    for name, (_, description) in STEPS.items():
+        commands.add_parser(name, parents=[common], help=description)
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parse_args(argv)
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_format)
+    run_date: date = args.date or datetime.now(UTC).date()
+    steps = list(STEPS) if args.command == "run" else [args.command]
+
+    for name in steps:
+        step, _ = STEPS[name]
+        started = time.perf_counter()
+        log.info("step_started", step=name, run_date=run_date.isoformat())
+        try:
+            step(settings, run_date)
+        except Exception:
+            log.exception("step_failed", step=name, run_date=run_date.isoformat())
+            return 1
+        log.info("step_finished", step=name, seconds=round(time.perf_counter() - started, 1))
+    return 0
