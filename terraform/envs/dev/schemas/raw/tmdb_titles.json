@@ -1,0 +1,8 @@
+[
+  {"name": "ingest_date", "type": "DATE", "mode": "REQUIRED", "description": "Day the title was fetched. Daily runs only fetch changed and new titles."},
+  {"name": "media_type", "type": "STRING", "mode": "REQUIRED", "description": "movie or tv."},
+  {"name": "tmdb_id", "type": "INTEGER", "mode": "REQUIRED"},
+  {"name": "lookup_imdb_id", "type": "STRING", "mode": "NULLABLE", "description": "The IMDb id the title was fetched for."},
+  {"name": "payload", "type": "JSON", "mode": "REQUIRED", "description": "The TMDB response exactly as received."},
+  {"name": "fetched_at", "type": "TIMESTAMP", "mode": "REQUIRED"}
+]
