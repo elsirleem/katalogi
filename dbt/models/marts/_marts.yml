@@ -1,0 +1,25 @@
+version: 2
+
+models:
+  - name: golden_titles
+    description: >
+      One golden record per title, shaped like katalogi.models.GoldenTitle. The publish job
+      upserts these into MongoDB Atlas.
+    columns:
+      - name: katalogi_id
+        description: Stable id derived from the IMDb id.
+        data_tests: [unique, not_null]
+      - name: type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [movie, series]
+  - name: match_rejects
+    description: Titles that didn't become a golden record, and why.
+    columns:
+      - name: reason
+        data_tests:
+          - accepted_values:
+              arguments:
+                values:
+                  [no_tmdb_match, type_mismatch, duplicate_link, no_candidate, low_confidence]

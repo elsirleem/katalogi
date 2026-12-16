@@ -1,0 +1,16 @@
+# Credentials come from Application Default Credentials: `gcloud auth application-default
+# login` on a laptop, the job's service account on Cloud Run. No keys.
+katalogi:
+  target: dev
+  outputs:
+    dev:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('GCP_PROJECT_ID') }}"
+      location: "{{ env_var('GCP_LOCATION', 'europe-north1') }}"
+      dataset: staging
+      threads: 4
+      priority: interactive
+      job_execution_timeout_seconds: 600
+      # Cost guardrail: any single query that would bill more than 5 GB fails instead.
+      maximum_bytes_billed: 5000000000
