@@ -9,6 +9,9 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.168.1",
+    "google-cloud-bigquery>=3.47.2",
+    "google-cloud-pubsub>=2.44.1",
+    "google-cloud-storage>=3.18.1",
     "httpx>=0.29.0",
     "polars>=2.2.0",
     "pydantic>=2.14.4",
@@ -64,6 +67,12 @@ python_version = "3.12"
 strict = true
 files = ["src", "tests"]
 mypy_path = "src"
+
+# These Google client libraries ship without type information (no py.typed).
+[[tool.mypy.overrides]]
+module = ["google.cloud.storage", "google.cloud.storage.*", "google.cloud.pubsub_v1", "google.cloud.pubsub_v1.*"]
+ignore_missing_imports = true
+follow_untyped_imports = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
