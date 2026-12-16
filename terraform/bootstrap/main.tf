@@ -77,6 +77,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.repository_id" = "assertion.repository_id"
     "attribute.ref"           = "assertion.ref"
     "attribute.event_name"    = "assertion.event_name"
+    "attribute.workflow_ref"  = "assertion.workflow_ref" # <owner>/<repo>/<workflow file>@<ref>
   }
 
   # Only tokens from this one repository are accepted at all.
@@ -117,6 +118,26 @@ resource "google_service_account_iam_member" "ci_terraform_plan_wif" {
   service_account_id = google_service_account.ci_terraform_plan.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_id/${var.github_repository_id}"
+}
+
+# --- CI identity: deploy images, from main only -------------------------------
+
+resource "google_service_account" "ci_deploy" {
+  project      = var.project_id
+  account_id   = "ci-deploy"
+  display_name = "CI: deploy images (main only)"
+  description  = "Used by the deploy workflow in ${var.github_repository} on pushes to main."
+
+  depends_on = [google_project_service.apis]
+}
+
+# Only the deploy workflow, running on main, may act as this account: not a pull request, not
+# another workflow, not another branch. Its roles (push images, roll out new revisions of the
+# pipeline jobs and services) are granted on those resources, in envs/<env>.
+resource "google_service_account_iam_member" "ci_deploy_wif" {
+  service_account_id = google_service_account.ci_deploy.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.workflow_ref/${var.github_repository}/.github/workflows/deploy.yml@refs/heads/main"
 }
 
 # --- Cost guardrail ---------------------------------------------------------
