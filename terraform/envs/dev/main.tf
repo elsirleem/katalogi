@@ -18,10 +18,16 @@ locals {
   }
 
   apis = [
+    "artifactregistry.googleapis.com",
     "bigquery.googleapis.com",
+    "cloudscheduler.googleapis.com",
+    "logging.googleapis.com",
     "pubsub.googleapis.com",
+    "run.googleapis.com",
     "secretmanager.googleapis.com",
     "storage.googleapis.com",
+    "workflowexecutions.googleapis.com",
+    "workflows.googleapis.com",
   ]
 }
 
@@ -112,11 +118,20 @@ module "title_changed" {
     table_id   = module.bigquery.table_ids["raw.title_change_events"]
   }
 
+  # serving-sync applies each event to MongoDB between daily publishes.
+  push_subscription = {
+    name                  = "title-changed-to-serving-sync"
+    endpoint              = "${module.serving_sync.uri}/events/title-changed"
+    audience              = module.serving_sync.uri
+    service_account_email = google_service_account.workload["pubsub-push"].email
+  }
+
   depends_on = [google_project_service.apis]
 }
 
-# --- Secrets (values are added outside Terraform) ---------------------------
-# Workload service accounts get access to these in Phase 3/4, when the workloads exist.
+# --- Secrets ----------------------------------------------------------------
+# Values never pass through Terraform state: the TMDB token is added by hand, the Mongo URI
+# is written by the Atlas module (write-only), the API key arrives in Phase 4.
 
 module "secrets" {
   source = "../../modules/secrets"
@@ -126,9 +141,15 @@ module "secrets" {
   labels           = local.labels
 
   secrets = {
-    "tmdb-read-access-token" = { description = "TMDB API Read Access Token (Bearer)" }
-    "mongo-uri"              = { description = "MongoDB Atlas connection string" }
-    "api-key"                = { description = "Key clients send in the X-API-Key header" }
+    "tmdb-read-access-token" = {
+      description = "TMDB API Read Access Token (Bearer)"
+      accessors   = [local.sa["ingest-tmdb"]]
+    }
+    "mongo-uri" = {
+      description = "MongoDB Atlas connection string"
+      accessors   = [local.sa["publish"], local.sa["serving-sync"]]
+    }
+    "api-key" = { description = "Key clients send in the X-API-Key header" }
   }
 
   depends_on = [google_project_service.apis]
