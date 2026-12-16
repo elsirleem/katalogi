@@ -113,3 +113,20 @@ def test_updated_at_round_trips_in_utc(repository: MongoTitleRepository) -> None
     stored = repository.get(SHAWSHANK.katalogi_id)
     assert stored is not None
     assert stored.lineage.updated_at == datetime(2026, 12, 15, tzinfo=UTC)
+
+
+def test_tmdb_update_applies_only_when_newer_than_the_record(
+    repository: MongoTitleRepository,
+) -> None:
+    repository.upsert_many([SHAWSHANK])  # updated_at 2026-12-15 00:00 UTC
+    newer, older = datetime(2026, 12, 16, 3, tzinfo=UTC), datetime(2026, 12, 14, tzinfo=UTC)
+
+    assert repository.apply_tmdb_update("movie", 278, newer, {"title.en": "New"})
+    assert not repository.apply_tmdb_update("movie", 278, older, {"title.en": "Old"})
+    assert not repository.apply_tmdb_update("movie", 278, newer, {"title.en": "Replay"})
+    assert not repository.apply_tmdb_update("series", 278, newer, {"title.en": "Wrong type"})
+
+    stored = repository.get(SHAWSHANK.katalogi_id)
+    assert stored is not None
+    assert (stored.title.en, stored.lineage.updated_at) == ("New", newer)
+    assert stored.title.original == SHAWSHANK.title.original

@@ -10,7 +10,7 @@ import structlog
 from katalogi.config import get_settings
 from katalogi.log import configure_logging
 from katalogi.migration.commands import ACTIONS as MIGRATE_ACTIONS
-from katalogi.pipeline import STEPS
+from katalogi.pipeline import LOCAL_RUN, STEPS
 
 log = structlog.get_logger("katalogi.cli")
 
@@ -25,7 +25,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser = argparse.ArgumentParser(prog="katalogi", description="Katalogi pipeline jobs.")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
-    commands.add_parser("run", parents=[common], help="every step below, in order")
+    commands.add_parser("run", parents=[common], help="the local pipeline: " + ", ".join(LOCAL_RUN))
     for name, (_, description) in STEPS.items():
         commands.add_parser(name, parents=[common], help=description)
 
@@ -49,7 +49,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return migration.run(args.action, settings, args.date)
 
     run_date: date = args.date or datetime.now(UTC).date()
-    steps = list(STEPS) if args.command == "run" else [args.command]
+    steps = list(LOCAL_RUN) if args.command == "run" else [args.command]
 
     for name in steps:
         step, _ = STEPS[name]
