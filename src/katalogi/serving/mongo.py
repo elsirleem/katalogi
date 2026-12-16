@@ -1,6 +1,6 @@
 """MongoDB serving store: golden records keyed by katalogi_id."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from itertools import batched
 from typing import Any, Literal, Protocol, Self
 
@@ -77,6 +77,12 @@ class MongoTitleRepository:
 
     def get_by_external(self, source: ExternalSource, external_id: str) -> GoldenTitle | None:
         return _from_document(self._titles.find_one(external_filter(source, external_id)))
+
+    def iter_all(self) -> Iterator[GoldenTitle]:
+        for doc in self._titles.find({}).sort("_id", ASCENDING):
+            title = _from_document(doc)
+            if title is not None:
+                yield title
 
     def count(self) -> int:
         return self._titles.count_documents({})

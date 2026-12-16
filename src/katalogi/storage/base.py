@@ -70,8 +70,8 @@ def json_default(value: Any) -> Any:
     """Serialize the types raw rows contain (dates, timestamps, decimals) to JSON."""
     if isinstance(value, datetime | date):
         return value.isoformat()
-    if isinstance(value, Decimal):
-        return str(value)
+    if isinstance(value, Decimal):  # e.g. ratings, DECIMAL(3,1): a JSON number BigQuery loads
+        return float(value)
     raise TypeError(f"Can't serialize {type(value).__name__}")
 
 
