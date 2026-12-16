@@ -54,6 +54,10 @@ jobs:
       id-token: write # lets the job request a GitHub OIDC token to exchange for GCP credentials
     env:
       TF_VAR_project_id: ${{ vars.GCP_PROJECT_ID }}
+      TF_VAR_atlas_org_id: ${{ vars.ATLAS_ORG_ID }}
+      # A read-only Atlas service account (Organization Read Only): CI can plan Atlas, not change it.
+      MONGODB_ATLAS_CLIENT_ID: ${{ secrets.ATLAS_CI_CLIENT_ID }}
+      MONGODB_ATLAS_CLIENT_SECRET: ${{ secrets.ATLAS_CI_CLIENT_SECRET }}
     defaults:
       run:
         working-directory: terraform/envs/dev
