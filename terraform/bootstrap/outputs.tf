@@ -13,6 +13,11 @@ output "ci_terraform_plan_service_account" {
   value       = google_service_account.ci_terraform_plan.email
 }
 
+output "ci_deploy_service_account" {
+  description = "Service account the deploy workflow impersonates (GitHub variable GCP_DEPLOY_SA)."
+  value       = google_service_account.ci_deploy.email
+}
+
 output "budget_id" {
   description = "Billing budget resource name."
   value       = module.budget.budget_id

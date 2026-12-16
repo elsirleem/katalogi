@@ -34,3 +34,28 @@ jobs:
 
       - name: Test
         run: make test
+
+  dbt-parse:
+    name: dbt parse
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: dbt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          working-directory: dbt
+
+      - name: Install dbt
+        run: uv sync --locked
+
+      # Compiles every model, test and macro without connecting to BigQuery. (dbt build,
+      # including the unit tests, runs in the daily pipeline against real data.)
+      - name: Parse
+        env:
+          GCP_PROJECT_ID: ci-parse-only
+        run: uv run dbt parse --no-partial-parse

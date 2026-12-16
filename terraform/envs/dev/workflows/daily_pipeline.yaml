@@ -1,0 +1,97 @@
+# Daily pipeline (ADR-0007): ingest IMDb, Wikidata and TMDB, build with dbt, publish to
+# MongoDB. Each step runs a Cloud Run job and waits for it to finish. The first failure stops
+# the run, so a half-built day is never published.
+#
+# Argument: {"run_date": "YYYY-MM-DD"} runs (or re-runs) that day. Default: today in UTC.
+# Every job replaces its own data for the date, so re-running a day is safe.
+
+main:
+  params: [args]
+  steps:
+    - init:
+        assign:
+          - project: ${sys.get_env("GOOGLE_CLOUD_PROJECT_ID")}
+          - region: ${sys.get_env("GOOGLE_CLOUD_LOCATION")}
+          - run_date: ${text.substring(time.format(sys.now()), 0, 10)}
+    - date_from_argument:
+        switch:
+          - condition: ${args != null}
+            steps:
+              - use_given_date:
+                  assign:
+                    - run_date: ${default(map.get(args, "run_date"), run_date)}
+    - dbt_vars:
+        assign:
+          - dbt_vars_map:
+              run_date: ${run_date}
+          - dbt_vars: ${json.encode_to_string(dbt_vars_map)}
+    - ingest_imdb:
+        call: run_job
+        args:
+          project: ${project}
+          region: ${region}
+          job: ingest-imdb
+          job_args: ["ingest-imdb", "--date", "${run_date}"]
+    - ingest_wikidata:
+        call: run_job
+        args:
+          project: ${project}
+          region: ${region}
+          job: ingest-wikidata
+          job_args: ["ingest-wikidata", "--date", "${run_date}"]
+    - ingest_tmdb:
+        call: run_job
+        args:
+          project: ${project}
+          region: ${region}
+          job: ingest-tmdb
+          job_args: ["ingest-tmdb", "--date", "${run_date}"]
+    - transform:
+        call: run_job
+        args:
+          project: ${project}
+          region: ${region}
+          job: transform
+          job_args: ["build", "--vars", "${dbt_vars}"]
+    - publish:
+        call: run_job
+        args:
+          project: ${project}
+          region: ${region}
+          job: publish
+          job_args: ["publish", "--date", "${run_date}"]
+    - done:
+        return: ${"pipeline finished for " + run_date}
+
+# Run one Cloud Run job with the given arguments and wait for it. A failed execution raises,
+# which fails the workflow.
+run_job:
+  params: [project, region, job, job_args]
+  steps:
+    - log_start:
+        call: sys.log
+        args:
+          severity: INFO
+          json:
+            event: job_started
+            job: ${job}
+            args: ${job_args}
+    - run:
+        call: googleapis.run.v2.projects.locations.jobs.run
+        args:
+          name: ${"projects/" + project + "/locations/" + region + "/jobs/" + job}
+          body:
+            overrides:
+              containerOverrides:
+                - args: ${job_args}
+          connector_params:
+            timeout: 14400 # a full TMDB refresh can take hours; daily runs take minutes
+        result: execution
+    - log_finished:
+        call: sys.log
+        args:
+          severity: INFO
+          json:
+            event: job_finished
+            job: ${job}
+            execution: ${execution.name}

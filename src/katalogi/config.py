@@ -2,10 +2,10 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 from urllib.parse import quote_plus
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -43,6 +43,20 @@ class Settings(BaseSettings):
     wikidata_sparql_url: str = "https://query.wikidata.org/sparql"
     wikidata_batch_size: int = Field(default=250, ge=1, le=500)
 
+    # Daily mode: only refetch titles TMDB's /changes lists since the last run, plus titles
+    # not fetched before. Off locally, where every run refetches everything.
+    tmdb_incremental: bool = False
+
+    # --- Where raw data goes: the local MariaDB, or GCS + BigQuery ---
+    storage_backend: Literal["mariadb", "gcp"] = "mariadb"
+    gcp_project_id: str = ""
+    gcp_location: str = "europe-north1"
+    raw_bucket: str = ""
+    bigquery_raw_dataset: str = "raw"
+    bigquery_marts_dataset: str = "marts"
+    # Pub/Sub topic for title-changed events. Empty: events are not published.
+    title_changed_topic: str = ""
+
     # --- Entity resolution ---
     match_min_confidence: float = Field(default=0.85, ge=0, le=1)
 
@@ -70,6 +84,12 @@ class Settings(BaseSettings):
 
     # --- API ---
     api_key: SecretStr = SecretStr("")
+
+    @model_validator(mode="after")
+    def _check_gcp(self) -> Self:
+        if self.storage_backend == "gcp" and not (self.gcp_project_id and self.raw_bucket):
+            raise ValueError("STORAGE_BACKEND=gcp needs GCP_PROJECT_ID and RAW_BUCKET")
+        return self
 
     def mongo_connection_uri(self) -> str:
         if uri := self.mongo_uri.get_secret_value():

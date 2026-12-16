@@ -5,7 +5,13 @@ import sys
 from typing import Literal
 
 import structlog
-from structlog.typing import Processor
+from structlog.typing import EventDict, Processor, WrappedLogger
+
+
+def add_severity(_logger: WrappedLogger, _method: str, event_dict: EventDict) -> EventDict:
+    """Cloud Logging reads a JSON line's level from `severity`, so errors show as errors."""
+    event_dict["severity"] = str(event_dict.get("level", "info")).upper()
+    return event_dict
 
 
 def configure_logging(
@@ -18,7 +24,11 @@ def configure_logging(
         structlog.processors.TimeStamper(fmt="iso", utc=True),
     ]
     if use_json:
-        processors += [structlog.processors.dict_tracebacks, structlog.processors.JSONRenderer()]
+        processors += [
+            add_severity,
+            structlog.processors.dict_tracebacks,
+            structlog.processors.JSONRenderer(),
+        ]
     else:
         processors.append(structlog.dev.ConsoleRenderer())
 

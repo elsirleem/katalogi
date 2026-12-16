@@ -1,0 +1,6 @@
+[
+  {"name": "ingest_date", "type": "DATE", "mode": "REQUIRED", "description": "Day the IMDb dumps were downloaded."},
+  {"name": "tconst", "type": "STRING", "mode": "REQUIRED", "description": "IMDb title id."},
+  {"name": "average_rating", "type": "NUMERIC", "mode": "REQUIRED", "description": "0.0 to 10.0, one decimal."},
+  {"name": "num_votes", "type": "INTEGER", "mode": "REQUIRED"}
+]

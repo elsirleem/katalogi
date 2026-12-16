@@ -1,0 +1,8 @@
+[
+  {"name": "ingest_date", "type": "DATE", "mode": "REQUIRED", "description": "Day Wikidata was queried."},
+  {"name": "wikidata_qid", "type": "STRING", "mode": "REQUIRED", "description": "Wikidata item, e.g. Q172241."},
+  {"name": "imdb_id", "type": "STRING", "mode": "REQUIRED", "description": "IMDb id (P345)."},
+  {"name": "tmdb_movie_id", "type": "INTEGER", "mode": "NULLABLE", "description": "TMDB movie id (P4947)."},
+  {"name": "tmdb_tv_id", "type": "INTEGER", "mode": "NULLABLE", "description": "TMDB TV series id (P4983)."},
+  {"name": "countries", "type": "STRING", "mode": "NULLABLE", "description": "Country of origin, comma-separated ISO 3166-1 alpha-2 codes."}
+]

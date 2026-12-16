@@ -13,3 +13,7 @@ docs
 .pytest_cache
 .ruff_cache
 .DS_Store
+
+# Built separately (dbt/Dockerfile) or not part of any image.
+dbt
+terraform

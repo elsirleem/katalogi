@@ -1,0 +1,20 @@
+version: 2
+
+sources:
+  - name: raw
+    description: >
+      Source data as ingested: one partition per ingest date, written by the ingest jobs
+      (or the one-off MariaDB migration). Never edited; dbt only reads it.
+    schema: raw
+    tables:
+      - name: imdb_title_basics
+        description: In-scope IMDb titles (movies and series above the vote threshold).
+      - name: imdb_title_ratings
+      - name: imdb_title_akas
+        description: Finnish (region FI) alternative titles of in-scope titles.
+      - name: wikidata_ids
+        description: Wikidata cross-reference ids for in-scope IMDb titles.
+      - name: tmdb_titles
+        description: >
+          TMDB responses as received. Daily runs only fetch changed and new titles, so the
+          current version of a title is its latest row on or before the run date.

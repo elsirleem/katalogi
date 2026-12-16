@@ -8,3 +8,44 @@ variable "region" {
   type        = string
   default     = "europe-north1"
 }
+
+variable "atlas_org_id" {
+  description = "MongoDB Atlas organization id (the Atlas project is created in it)."
+  type        = string
+}
+
+variable "scheduler_region" {
+  description = "Region for the Cloud Scheduler job: Scheduler isn't offered in europe-north1."
+  type        = string
+  default     = "europe-west1"
+}
+
+variable "atlas_region" {
+  description = "Atlas name of the Google Cloud region for the cluster. Free M0 clusters aren't offered in EUROPE_NORTH_1 (Finland); WESTERN_EUROPE is Belgium."
+  type        = string
+  default     = "WESTERN_EUROPE"
+}
+
+variable "ingest_limit" {
+  description = "Max titles per run, most-voted first (0 = full scope). Start small, then scale."
+  type        = number
+  default     = 3000
+}
+
+variable "min_imdb_votes" {
+  description = "Titles with fewer IMDb votes are out of scope."
+  type        = number
+  default     = 1000
+}
+
+variable "pipeline_schedule" {
+  description = "When the daily pipeline starts (cron, in pipeline_time_zone)."
+  type        = string
+  default     = "0 3 * * *"
+}
+
+variable "pipeline_time_zone" {
+  description = "Time zone of pipeline_schedule."
+  type        = string
+  default     = "Europe/Helsinki"
+}

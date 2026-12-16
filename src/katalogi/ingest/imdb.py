@@ -1,4 +1,4 @@
-"""IMDb ingest: download the daily dumps, keep the in-scope subset, load it into MariaDB."""
+"""IMDb ingest: download the daily dumps, keep the in-scope subset, save it to the raw store."""
 
 from collections.abc import Sequence
 from datetime import date
@@ -8,7 +8,7 @@ import structlog
 
 from katalogi.config import Settings
 from katalogi.sources.imdb import DATASETS, ImdbDatasets, scan_tsv
-from katalogi.storage.mariadb import MariaDbStore, Table
+from katalogi.storage.base import RawStore, RawTable
 
 log = structlog.get_logger(__name__)
 
@@ -71,7 +71,7 @@ def _akas_rows(akas: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def run(settings: Settings, store: MariaDbStore, datasets: ImdbDatasets, run_date: date) -> int:
+def run(settings: Settings, store: RawStore, datasets: ImdbDatasets, run_date: date) -> int:
     raw_dir = settings.raw_dir("imdb") / run_date.isoformat()
     paths = {name: datasets.download(name, raw_dir) for name in DATASETS}
 
@@ -90,7 +90,7 @@ def run(settings: Settings, store: MariaDbStore, datasets: ImdbDatasets, run_dat
         pl.col("numVotes").alias("num_votes"),
     )
     akas_rows = _akas_rows(akas)
-    outputs: list[tuple[Table, pl.DataFrame]] = [
+    outputs: list[tuple[RawTable, pl.DataFrame]] = [
         ("raw_imdb_title_basics", basics),
         ("raw_imdb_title_ratings", ratings),
         ("raw_imdb_title_akas", akas_rows),

@@ -28,6 +28,22 @@ variable "bigquery_subscription" {
   default = null
 }
 
+variable "push_subscription" {
+  description = <<-EOT
+    Optional push subscription: Pub/Sub POSTs each message to `endpoint`, signed with an OIDC
+    token for `service_account_email` (which needs permission to call the endpoint, e.g.
+    roles/run.invoker). For Cloud Run, set `audience` to the service URL.
+  EOT
+  type = object({
+    name                  = string
+    endpoint              = string
+    service_account_email = string
+    audience              = string
+    ack_deadline_seconds  = optional(number, 30)
+  })
+  default = null
+}
+
 variable "labels" {
   description = "Labels applied to the topic and subscription."
   type        = map(string)

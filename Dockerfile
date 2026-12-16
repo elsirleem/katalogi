@@ -1,4 +1,4 @@
-# One image for the API and the pipeline jobs.
+# One image for the API, serving-sync and the pipeline jobs (`katalogi <step>`).
 
 # --- Build stage: resolve and install dependencies with uv ---
 FROM python:3.12-slim AS build
@@ -36,5 +36,8 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     LOG_FORMAT=json
 
+# Serves the API by default. APP_FACTORY picks another app (serving-sync sets it), and Cloud
+# Run sets PORT.
+ENV APP_FACTORY=katalogi.api.app:create_app
 EXPOSE 8000
-CMD ["uvicorn", "katalogi.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "exec uvicorn \"$APP_FACTORY\" --factory --host 0.0.0.0 --port \"${PORT:-8000}\""]
