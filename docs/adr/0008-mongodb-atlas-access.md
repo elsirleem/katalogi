@@ -40,7 +40,9 @@ be in the repo, in Terraform state, or in CI logs.
   secret can only read; the secret that can create projects lives only in a local `.env`. A
   production setup would plan from self-hosted runners with a fixed IP and keep the access list
   on.
-- The cluster is in Atlas's `EUROPE_NORTH_1` (the same region as Cloud Run) if M0 is offered
-  there, otherwise `WESTERN_EUROPE`. The region is a variable.
+- The cluster is in Atlas's `WESTERN_EUROPE` (Belgium, GCP `europe-west1`), not next to Cloud
+  Run in Finland: Atlas refuses M0 clusters in `EUROPE_NORTH_1` (`REGION_UNAVAILABLE`). Each
+  database round trip adds about 30 ms, which matters for the Phase 4 API's latency target, not
+  for the batch jobs. The region is a variable, so a paid tier could move it back.
 - Rotating the password is one variable change and an apply; workloads pick up the new secret
   version on their next start.

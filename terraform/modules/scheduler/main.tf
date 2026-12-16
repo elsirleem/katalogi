@@ -12,9 +12,10 @@ resource "google_workflows_workflow" "this" {
   deletion_protection = false
 }
 
+# The scheduler may sit in another region than the workflow: it only sends one HTTPS request.
 resource "google_cloud_scheduler_job" "this" {
   project          = var.project_id
-  region           = var.region
+  region           = coalesce(var.scheduler_region, var.region)
   name             = var.name
   description      = "Starts the ${var.name} workflow."
   schedule         = var.schedule

@@ -25,7 +25,7 @@ module "atlas" {
   org_id        = var.atlas_org_id
   project_name  = "katalogi-dev"
   cluster_name  = "katalogi"
-  region_name   = "EUROPE_NORTH_1"
+  region_name   = "WESTERN_EUROPE"
   access_cidrs  = ["0.0.0.0/0"]
   uri_secret_id = module.secrets.secret_ids["mongo-uri"]
 }
@@ -39,7 +39,7 @@ module "atlas" {
 | `project_name` | `string` | | Atlas project name |
 | `cluster_name` | `string` | | Cluster name |
 | `instance_size` | `string` | `"M0"` | Cluster tier (M0 is free) |
-| `region_name` | `string` | | Atlas name of the GCP region, e.g. `EUROPE_NORTH_1` |
+| `region_name` | `string` | | Atlas name of the GCP region, e.g. `WESTERN_EUROPE` (M0 isn't offered in every region) |
 | `access_cidrs` | `list(string)` | | Networks allowed to connect |
 | `username` | `string` | `"katalogi"` | Database user for the workloads |
 | `database_name` | `string` | `"katalogi"` | Database the user may read and write |

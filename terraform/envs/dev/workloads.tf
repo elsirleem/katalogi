@@ -262,6 +262,7 @@ module "daily_pipeline" {
 
   project_id                      = var.project_id
   region                          = var.region
+  scheduler_region                = var.scheduler_region
   name                            = "daily-pipeline"
   description                     = "Ingest, dbt build and publish for one day (ADR-0007)."
   workflow_source                 = file("${path.module}/workflows/daily_pipeline.yaml")

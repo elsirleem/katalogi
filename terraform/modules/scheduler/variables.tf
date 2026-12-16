@@ -4,8 +4,14 @@ variable "project_id" {
 }
 
 variable "region" {
-  description = "Region for the workflow and the Cloud Scheduler job."
+  description = "Region for the workflow, and for the Cloud Scheduler job unless scheduler_region is set."
   type        = string
+}
+
+variable "scheduler_region" {
+  description = "Region for the Cloud Scheduler job, when Scheduler isn't offered in `region` (e.g. europe-north1)."
+  type        = string
+  default     = null
 }
 
 variable "name" {
