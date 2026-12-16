@@ -24,7 +24,10 @@ be in the repo, in Terraform state, or in CI logs.
 3. **Terraform authenticates to Atlas as an Atlas service account** (OAuth client credentials,
    from `MONGODB_ATLAS_CLIENT_ID` / `_SECRET`), not a personal API key. Locally it is the
    *Organization Project Creator* account in `.env`; CI uses a separate *Organization Read
-   Only* account, so CI can plan Atlas but not change it, as on GCP.
+   Only* account, so CI can plan Atlas but not change it, as on GCP. The organization's
+   "Require IP Access List for the Atlas Administration API" setting is off: GitHub-hosted
+   runners have no fixed IP, so an access list would block CI plans. The service accounts'
+   secrets are what protect the Admin API.
 4. **Only the workloads that need the database can read the secret:** `publish` and
    `serving-sync` (and the API in Phase 4).
 
@@ -33,6 +36,10 @@ be in the repo, in Terraform state, or in CI logs.
 - Anyone on the internet can attempt a connection; only the password stops them. Acceptable for
   public movie metadata in a dev environment. A production setup would use an M10+ cluster with
   Private Service Connect, or Cloud NAT with a fixed IP on the access list.
+- The Admin API, too, accepts calls from any IP holding a service account's secret. A leaked CI
+  secret can only read; the secret that can create projects lives only in a local `.env`. A
+  production setup would plan from self-hosted runners with a fixed IP and keep the access list
+  on.
 - The cluster is in Atlas's `EUROPE_NORTH_1` (the same region as Cloud Run) if M0 is offered
   there, otherwise `WESTERN_EUROPE`. The region is a variable.
 - Rotating the password is one variable change and an apply; workloads pick up the new secret

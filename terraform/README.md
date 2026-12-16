@@ -69,8 +69,12 @@ Account Administrator (or User) on the billing account.
    gh variable set GCP_TF_PLAN_SA   --body "$(terraform output -raw ci_terraform_plan_service_account)"
    gh variable set GCP_DEPLOY_SA    --body "$(terraform output -raw ci_deploy_service_account)"
    ```
-6. **Create two MongoDB Atlas service accounts** (Atlas > Organization > Access Manager >
-   Applications > Service Accounts), and note the organization id (Organization > Settings):
+6. **Create two MongoDB Atlas service accounts** (Atlas > your organization > Identity & Access >
+   Applications > Add new Service Account), and note the organization id (Organization
+   Settings). First, in Organization Settings, turn off **Require IP Access List for the Atlas
+   Administration API**: GitHub's runners have no fixed IP, so CI plans would get a 403
+   ([ADR-0008](../docs/adr/0008-mongodb-atlas-access.md)). Leave each account's API access list
+   empty.
    - one with **Organization Project Creator**, for applying. Put its client id and secret in
      `.env` (`MONGODB_ATLAS_ORG_ID`, `MONGODB_ATLAS_CLIENT_ID`, `MONGODB_ATLAS_CLIENT_SECRET`);
    - one with **Organization Read Only**, for CI plans. It goes into GitHub as secrets, typed
