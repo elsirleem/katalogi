@@ -6,6 +6,10 @@ message straight into a table, with no code in between. Katalogi's ingest jobs p
 `title-changed` event per changed TMDB title, and the subscription keeps a copy of each one
 in `raw.title_change_events`.
 
+It can also have a **push subscription** that POSTs each message to an HTTPS endpoint with an
+OIDC token: that's how `serving-sync` (a Cloud Run service) receives events. Failed pushes are
+retried with exponential backoff (10 s to 10 min).
+
 When a BigQuery subscription is requested, the module also creates the project's Pub/Sub
 service agent (if it doesn't exist yet) and grants it `roles/bigquery.dataEditor` on that one
 table only.
@@ -38,7 +42,8 @@ The table must already exist and have the columns Pub/Sub fills when `write_meta
 | `topic_name` | `string` | | Topic name |
 | `message_retention_duration` | `string` | `"86400s"` | How long the topic keeps messages, so a subscription can replay them |
 | `bigquery_subscription` | `object({ name, dataset_id, table_id })` | `null` | Optional subscription that writes every message into a BigQuery table |
-| `labels` | `map(string)` | `{}` | Labels applied to the topic and subscription |
+| `push_subscription` | `object({ name, endpoint, service_account_email, audience, ack_deadline_seconds })` | `null` | Optional push subscription to an HTTPS endpoint |
+| `labels` | `map(string)` | `{}` | Labels applied to the topic and subscriptions |
 
 ## Outputs
 
@@ -47,6 +52,7 @@ The table must already exist and have the columns Pub/Sub fills when `write_meta
 | `topic_id` | Full topic id (`projects/<project>/topics/<name>`) |
 | `topic_name` | Topic name |
 | `bigquery_subscription_name` | Name of the BigQuery subscription, or `null` when none was requested |
+| `push_subscription_name` | Name of the push subscription, or `null` when none was requested |
 
 ## Providers
 
