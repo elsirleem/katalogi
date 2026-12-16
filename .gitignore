@@ -38,3 +38,7 @@ dbt/logs/
 .DS_Store
 .idea/
 .vscode/
+
+# Terraform plans and module lock files (modules are validated, not deployed)
+*.tfplan
+terraform/modules/**/.terraform.lock.hcl

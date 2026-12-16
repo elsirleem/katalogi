@@ -1,5 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format test test-integration up ingest logs down
+.PHONY: help install lint format test test-integration up ingest logs down tf-fmt tf-validate plan-dev
+
+# Terraform roots and modules that tf-validate checks.
+TF_DIRS := terraform/bootstrap terraform/envs/dev $(wildcard terraform/modules/*)
 
 help: ## List available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-17s %s\n", $$1, $$2}'
@@ -35,3 +38,18 @@ logs: ## Follow the API logs
 
 down: ## Stop everything (data stays in Docker volumes)
 	docker compose --profile jobs down
+
+tf-fmt: ## Format all Terraform files
+	terraform fmt -recursive terraform
+
+tf-validate: ## Check Terraform formatting and validate every root and module (no cloud access)
+	terraform fmt -check -recursive terraform
+	@for dir in $(TF_DIRS); do \
+		echo "validate $$dir"; \
+		terraform -chdir=$$dir init -backend=false -input=false > /dev/null || exit 1; \
+		terraform -chdir=$$dir validate -no-color || exit 1; \
+	done
+
+plan-dev: ## terraform plan for envs/dev (needs gcloud application-default login)
+	terraform -chdir=terraform/envs/dev init -input=false
+	terraform -chdir=terraform/envs/dev plan -input=false
