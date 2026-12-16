@@ -28,6 +28,9 @@ as an argument, waits for it, and stops at the first failure.
 - **Each step keeps its own identity.** The workflow's service account can only start the jobs
   (`roles/run.jobsExecutorWithOverrides` on each one) and watch them (`roles/run.viewer`). The
   scheduler's account can only start the workflow (`roles/workflows.invoker`).
+- **The scheduler job is in `europe-west1`**, the workflow and the jobs in `europe-north1`:
+  Cloud Scheduler isn't offered in `europe-north1`. The scheduler only sends one request a day
+  to start the workflow, so where it runs doesn't matter.
 - **The run date is an argument**, today in UTC by default. `make pipeline-dev DATE=...` re-runs
   or backfills a day. Every job replaces its own data for the date, so a re-run is safe.
 

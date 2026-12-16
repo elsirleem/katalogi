@@ -11,6 +11,9 @@ failure. Why a workflow and not one scheduler job per step: [ADR-0007](../../../
 - The **workflow's identity** makes the calls its steps make, so it needs the roles for
   those: for Cloud Run jobs, `roles/run.jobsExecutorWithOverrides` on each job, and
   `roles/run.viewer` to wait for executions to finish.
+- **The scheduler job can live in another region** (`scheduler_region`): it only sends one
+  HTTPS request to start an execution. Cloud Scheduler isn't offered in every region, e.g. not
+  in `europe-north1`, where the workflow and the jobs run.
 - `argument` is passed to each scheduled execution. Run one by hand, e.g. to backfill a
   date: `gcloud workflows run <name> --location=<region> --data='{"run_date": "2026-12-15"}'`.
 
@@ -36,7 +39,8 @@ module "daily_pipeline" {
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `project_id` | `string` | | GCP project for the workflow and trigger |
-| `region` | `string` | | Region for both |
+| `region` | `string` | | Region for the workflow (and the scheduler job, by default) |
+| `scheduler_region` | `string` | `null` | Region for the scheduler job, where Scheduler isn't offered in `region` |
 | `name` | `string` | | Name of the workflow and the scheduler job |
 | `description` | `string` | `""` | What the workflow does |
 | `workflow_source` | `string` | | Workflow definition (YAML) |

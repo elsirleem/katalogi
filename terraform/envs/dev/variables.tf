@@ -14,10 +14,16 @@ variable "atlas_org_id" {
   type        = string
 }
 
-variable "atlas_region" {
-  description = "Atlas name of the Google Cloud region for the cluster."
+variable "scheduler_region" {
+  description = "Region for the Cloud Scheduler job: Scheduler isn't offered in europe-north1."
   type        = string
-  default     = "EUROPE_NORTH_1"
+  default     = "europe-west1"
+}
+
+variable "atlas_region" {
+  description = "Atlas name of the Google Cloud region for the cluster. Free M0 clusters aren't offered in EUROPE_NORTH_1 (Finland); WESTERN_EUROPE is Belgium."
+  type        = string
+  default     = "WESTERN_EUROPE"
 }
 
 variable "ingest_limit" {
