@@ -1,6 +1,18 @@
-# Local "on-prem" stack. Phase 1 adds the ingest, transform and api services.
-# Ports bind to 127.0.0.1 only, so the databases are not reachable from the network.
+# Local "on-prem" stack: MariaDB (raw + staging), MongoDB (golden records), the API,
+# and the pipeline as a one-off job (`make ingest`).
+# Ports bind to 127.0.0.1 only, so nothing is reachable from the network.
 name: katalogi
+
+x-app: &app
+  build: .
+  image: katalogi:local
+  env_file: .env
+  environment:
+    MARIADB_HOST: mariadb
+    MARIADB_PORT: "3306"
+    MONGO_HOST: mongodb
+    MONGO_PORT: "27017"
+    LOG_FORMAT: json
 
 services:
   mariadb:
@@ -37,6 +49,38 @@ services:
       retries: 20
       start_period: 10s
 
+  api:
+    <<: *app
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # Not started by `docker compose up`; run it with `make ingest`.
+  ingest:
+    <<: *app
+    command: ["katalogi", "run"]
+    profiles: ["jobs"]
+    volumes:
+      - raw-data:/app/data  # raw IMDb dumps, kept between runs
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+
 volumes:
   mariadb-data:
   mongodb-data:
+  raw-data:

@@ -1,0 +1,87 @@
+"""Runtime settings, read from environment variables and a local .env file."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+from urllib.parse import quote_plus
+
+from pydantic import AliasChoices, Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        validate_by_name=True,
+        validate_by_alias=True,
+    )
+
+    # --- Logging ---
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    # "auto" = readable output in a terminal, JSON otherwise (containers, CI).
+    log_format: Literal["auto", "json", "console"] = "auto"
+
+    # --- Dataset scope ---
+    min_imdb_votes: int = Field(default=1000, ge=0)
+    # Max titles per run, most-voted first. 0 = no cap (full scope, ~1-2 h of TMDB calls).
+    ingest_limit: int = Field(default=3000, ge=0)
+    data_dir: Path = Path("data")
+
+    # --- Sources ---
+    http_user_agent: str = "katalogi/0.1 (+https://github.com/elsirleem/katalogi)"
+
+    tmdb_read_access_token: SecretStr = SecretStr("")
+    tmdb_base_url: str = "https://api.themoviedb.org/3"
+    # TMDB allows ~40 req/s; the brief says stay well under it.
+    tmdb_max_requests_per_second: float = Field(default=20.0, gt=0, le=35)
+    tmdb_workers: int = Field(default=8, ge=1, le=32)
+
+    imdb_base_url: str = "https://datasets.imdbws.com"
+
+    wikidata_sparql_url: str = "https://query.wikidata.org/sparql"
+    wikidata_batch_size: int = Field(default=250, ge=1, le=500)
+
+    # --- Entity resolution ---
+    match_min_confidence: float = Field(default=0.85, ge=0, le=1)
+
+    # --- MariaDB (raw + staging) ---
+    mariadb_host: str = "127.0.0.1"
+    mariadb_port: int = 3306
+    mariadb_user: str = "katalogi"
+    mariadb_password: SecretStr = SecretStr("")
+    mariadb_database: str = "katalogi"
+
+    # --- MongoDB (golden records) ---
+    # A full URI (e.g. MongoDB Atlas) wins; otherwise one is built from the parts below.
+    mongo_uri: SecretStr = SecretStr("")
+    mongo_host: str = "127.0.0.1"
+    mongo_port: int = 27017
+    mongo_user: str = Field(
+        default="katalogi",
+        validation_alias=AliasChoices("MONGO_USER", "MONGO_INITDB_ROOT_USERNAME"),
+    )
+    mongo_password: SecretStr = Field(
+        default=SecretStr(""),
+        validation_alias=AliasChoices("MONGO_PASSWORD", "MONGO_INITDB_ROOT_PASSWORD"),
+    )
+    mongo_database: str = "katalogi"
+
+    # --- API ---
+    api_key: SecretStr = SecretStr("")
+
+    def mongo_connection_uri(self) -> str:
+        if uri := self.mongo_uri.get_secret_value():
+            return uri
+        user = quote_plus(self.mongo_user)
+        password = quote_plus(self.mongo_password.get_secret_value())
+        return f"mongodb://{user}:{password}@{self.mongo_host}:{self.mongo_port}/?authSource=admin"
+
+    def raw_dir(self, source: str) -> Path:
+        return self.data_dir / "raw" / source
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
