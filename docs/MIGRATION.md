@@ -161,6 +161,28 @@ uv run katalogi migrate fuzzy-check --date 2026-12-15
 Costs: the export's load jobs are free; reconcile, compare (`list_rows`) and the stress test
 together scan well under 1 GB of the free 1 TB a month.
 
+## The first cloud run
+
+On 2026-12-16 the deployed pipeline ran end to end in the cloud: `make pipeline-dev` starts
+the same workflow Cloud Scheduler starts every day at 03:00 Europe/Helsinki. It took 5 min 30 s:
+
+| Job | Time | What it did |
+|---|---|---|
+| `ingest-imdb` | 55 s | Downloaded the three dumps (769 MB), kept 3,000 titles and 3,222 Finnish akas |
+| `ingest-wikidata` | 75 s | 3,007 Wikidata items for the 3,000 IMDb ids |
+| `ingest-tmdb` | 41 s | TMDB listed 12,110 changes since 2026-12-15. The day had been ingested once already (490 titles, from a laptop), so the job fetched only the 30 still missing: 29 saved, 1 no longer on TMDB, 29 events |
+| `transform` | 41 s | `dbt build`: 8 models, 17 data tests and 1 unit test, all passing; `golden_titles` has 2,998 rows |
+| `publish` | 27 s | 2,998 records in Atlas: 2,650 movies and 348 series, 1,983 with a Finnish title |
+
+- **Golden-record counts match the local build:** 2,998 in both.
+- **Re-running a day doesn't duplicate anything:** the TMDB partition for the day has 519 rows
+  for 519 titles.
+- **`serving-sync` received all 29 events** (29 pushes, all `204`) and skipped them, as
+  designed: Atlas was still empty when TMDB ran, because `publish` comes last. From the next
+  run on, events reach the previous day's records and are applied.
+
+Later runs: `gcloud workflows executions list daily-pipeline --location europe-north1`.
+
 ## Rollback
 
 The migration is additive, so rolling back means pointing things back, not restoring data.
