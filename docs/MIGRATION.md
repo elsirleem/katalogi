@@ -181,6 +181,16 @@ the same workflow Cloud Scheduler starts every day at 03:00 Europe/Helsinki. It 
   designed: Atlas was still empty when TMDB ran, because `publish` comes last. From the next
   run on, events reach the previous day's records and are applied.
 
+**The first unattended run**, started by Cloud Scheduler at 03:00 Europe/Helsinki on
+2026-12-17, succeeded in 5 min 29 s on the images the deploy workflow had shipped on merge:
+
+- TMDB listed 5,872 changes since 2026-12-16, and 275 were in scope: 274 refetched (1 is gone
+  from TMDB), 274 events.
+- `serving-sync` **applied** all 274 to the existing Atlas records. Each event reached
+  BigQuery once.
+- Two Wikidata `502`s were retried and recovered.
+- dbt: 26/26 pass. `publish`: 2,998 records, all stamped with that build.
+
 Later runs: `gcloud workflows executions list daily-pipeline --location europe-north1`.
 
 ## Rollback
