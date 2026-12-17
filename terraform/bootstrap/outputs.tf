@@ -18,6 +18,11 @@ output "ci_deploy_service_account" {
   value       = google_service_account.ci_deploy.email
 }
 
+output "budget_topic" {
+  description = "Topic the budget publishes its status to (dev's budget-guard subscribes)."
+  value       = google_pubsub_topic.budget.id
+}
+
 output "budget_id" {
   description = "Billing budget resource name."
   value       = module.budget.budget_id

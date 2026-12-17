@@ -4,7 +4,10 @@ A monthly billing budget for one project. It emails the billing account's admins
 when actual spend passes each threshold, and optionally when the month's forecast spend is
 set to pass the full amount.
 
-A budget only **alerts**. It doesn't stop or cap spending.
+A budget only **alerts**. It doesn't stop or cap spending. To act on it automatically, give
+it a Pub/Sub topic (`pubsub_topic`): the budget then also publishes its status there several
+times a day, and a subscriber can respond. Katalogi's `budget-guard` makes the public API
+private once the budget is reached (ADR-0011).
 
 Katalogi creates its budget in `bootstrap/`, not in an environment, so destroying dev
 never removes the cost alert.
@@ -39,6 +42,7 @@ requires a quota project.
 | `currency_code` | `string` | | Must match the billing account's currency, e.g. `EUR` |
 | `thresholds` | `list(number)` | `[0.5, 0.9, 1.0]` | Fractions of the budget (actual spend) that trigger an email |
 | `alert_on_forecast` | `bool` | `true` | Also alert when forecast spend is set to exceed the budget |
+| `pubsub_topic` | `string` | `null` | Topic that also gets the budget's status (`projects/<p>/topics/<name>`). The emails continue. Whoever applies needs `pubsub.topics.setIamPolicy` on it |
 
 ## Outputs
 
