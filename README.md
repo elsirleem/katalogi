@@ -46,7 +46,7 @@ flowchart LR
     sources --> ingest
     ingest --> gcs[(GCS raw zone<br/>immutable, by date)]
     ingest --> raw[(BigQuery raw)]
-    ingest -- title-changed --> ps{{Pub/Sub}}
+    ingest -->|title-changed| ps{{"Pub/Sub"}}
 
     raw --> dbt[dbt in BigQuery<br/>staging → matching → golden_titles<br/>embeddings · similar titles]
     vertex[Vertex AI embeddings] <--> dbt
@@ -55,8 +55,8 @@ flowchart LR
     ps --> sync[serving-sync] --> atlas
 
     atlas --> api[FastAPI on Cloud Run]
-    dbt -. VECTOR_SEARCH .-> api
-    api --> client([Apps / curl])
+    dbt -.->|VECTOR_SEARCH| api
+    api --> client(["Apps / curl"])
 ```
 
 - **Nightly batch:** a workflow runs each Cloud Run job in turn. Ingest writes raw files to GCS and date-partitioned BigQuery tables. Then dbt matches, merges and tests the data, embeds it, and finds each title's similar titles. Finally `publish` copies the result to MongoDB Atlas.
