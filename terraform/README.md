@@ -12,8 +12,8 @@ terraform/
 
 | Root | What it holds | State |
 |---|---|---|
-| `bootstrap/` | Terraform state bucket, Workload Identity Federation for GitHub Actions, the read-only CI service account, the deploy service account (usable only by `deploy.yml` on `main`), the €10/month billing budget | `gs://katalogi-dev-tfstate/bootstrap` |
-| `envs/dev/` | Raw-zone bucket; BigQuery datasets and raw tables; the `title-changed` topic with its BigQuery and push subscriptions; Secret Manager secrets; Artifact Registry; one service account per workload; the Cloud Run jobs (`ingest-*`, `ai-overviews`, `transform`, `publish`), the `serving-sync` service and the public `api` service with its generated API key; the `daily-pipeline` workflow and its schedule; the AI pieces in `ai.tf` (the Vertex AI connection, the embedding model, BigQuery's daily query caps); the MongoDB Atlas project and cluster | `gs://katalogi-dev-tfstate/envs/dev` |
+| `bootstrap/` | Terraform state bucket, Workload Identity Federation for GitHub Actions, the read-only CI service account, the deploy service account (usable only by `deploy.yml` on `main`), the €10/month billing budget and the `budget-notifications` topic it publishes to | `gs://katalogi-dev-tfstate/bootstrap` |
+| `envs/dev/` | Raw-zone bucket; BigQuery datasets and raw tables; the `title-changed` topic with its BigQuery and push subscriptions; Secret Manager secrets; Artifact Registry; one service account per workload; the Cloud Run jobs (`ingest-*`, `ai-overviews`, `transform`, `publish`), the `serving-sync` service and the public `api` service with its generated API key; the `daily-pipeline` workflow and its schedule; the AI pieces in `ai.tf` (the Vertex AI connection, the embedding model, BigQuery's daily query caps); the budget kill switch in `budget_guard.tf` (the `budget-guard` service and a custom role that may only edit the API's IAM policy); the alerts in `monitoring.tf` (five alert policies and the `alerts` topic they publish to); the MongoDB Atlas project and cluster | `gs://katalogi-dev-tfstate/envs/dev` |
 
 | Module | Creates |
 |---|---|
@@ -21,7 +21,7 @@ terraform/
 | [`bigquery`](modules/bigquery/README.md) | A set of BigQuery datasets |
 | [`pubsub`](modules/pubsub/README.md) | A topic, optionally with a subscription that writes into BigQuery |
 | [`secrets`](modules/secrets/README.md) | Empty Secret Manager secrets and who may read them |
-| [`budget`](modules/budget/README.md) | A monthly billing budget with email alerts |
+| [`budget`](modules/budget/README.md) | A monthly billing budget with email alerts, optionally publishing to a Pub/Sub topic |
 | [`cloud_run_job`](modules/cloud_run_job/README.md) | A Cloud Run job whose image CI deploys |
 | [`cloud_run_service`](modules/cloud_run_service/README.md) | A Cloud Run service whose image CI deploys |
 | [`scheduler`](modules/scheduler/README.md) | A Workflows workflow and the Cloud Scheduler job that starts it |
@@ -142,7 +142,7 @@ service account too, so CI can see Atlas drift but not change Atlas.
 
 [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) ships code, not
 infrastructure: on every merge to `main` that changes the app or dbt, it builds both images,
-pushes them to Artifact Registry, rolls them out to the jobs, `serving-sync` and the API
+pushes them to Artifact Registry, rolls them out to the jobs, `serving-sync`, `budget-guard` and the API
 ([`scripts/deploy.sh`](../scripts/deploy.sh)), then runs the API's tests against dev
 (`tests/dev`, read-only). It runs as `ci-deploy`, which GCP only lets this workflow file on
 `main` use. That account can push images, update those jobs and services, read the API key
@@ -176,8 +176,13 @@ Everything here is free tier or close to it at the 3,000-title scope:
   title once cost $0.035, and nightly runs only embed changed titles. Cloud Translation stays
   inside its free 500,000 characters a month: `ai-overviews` stops at 400,000.
 - **Atlas M0** is free.
+- **Pub/Sub and Cloud Monitoring** carry a few messages a day and five alert policies: inside
+  their free tiers.
 - **Artifact Registry** keeps 3 images per name, about 1.3 GB in all: cents a month over the
   free 0.5 GB.
 
 The budget emails the billing account's admins at 50%, 90% and 100% of
-€10/month, and again when the forecast for the month passes €10.
+€10/month, and again when the forecast for the month passes €10. It also publishes the
+month's spend to `budget-notifications` several times a day: once it reaches €10,
+`budget-guard` makes the API private, and `make plan-dev && make apply-dev` opens it again
+([ADR-0011](../docs/adr/0011-limits-alerts-and-the-kill-switch.md)).
