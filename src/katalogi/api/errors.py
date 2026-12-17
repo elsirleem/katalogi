@@ -18,6 +18,7 @@ CODES = {
     404: "not_found",
     405: "method_not_allowed",
     422: "invalid_request",
+    429: "rate_limited",
     503: "unavailable",
 }
 

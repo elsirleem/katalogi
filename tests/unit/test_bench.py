@@ -57,3 +57,21 @@ def test_report_separates_client_and_app_time() -> None:
 def test_exit_code_says_whether_the_target_was_met() -> None:
     assert bench.main("https://api.test", "k", requests=3) == 0
     assert bench.main("https://api.test", "k", requests=3, target_p95_ms=0) == 1
+
+
+def test_a_rate_limited_lookup_waits_and_is_retried() -> None:
+    request = httpx.Request("GET", "https://api.test/titles/x")
+    answers = [
+        httpx.Response(429, headers={"Retry-After": "2"}, request=request),
+        httpx.Response(200, headers={"Server-Timing": "app;dur=3.0"}, request=request),
+    ]
+
+    class Client:
+        def get(self, path: str) -> httpx.Response:
+            return answers.pop(0)
+
+    waits: list[float] = []
+    sample = bench.timed_get(Client(), "/titles/x", sleep=waits.append)  # type: ignore[arg-type]
+
+    assert waits == [2.0]
+    assert sample.app_ms == 3.0
