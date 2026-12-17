@@ -14,6 +14,7 @@ locals {
     "cloudresourcemanager.googleapis.com",
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",
+    "pubsub.googleapis.com",
     "serviceusage.googleapis.com",
     "storage.googleapis.com",
     "sts.googleapis.com",
@@ -142,6 +143,19 @@ resource "google_service_account_iam_member" "ci_deploy_wif" {
 
 # --- Cost guardrail ---------------------------------------------------------
 
+# The budget's status, several times a day, for automated responses: dev's budget-guard makes
+# the public API private once the budget is reached (ADR-0011). Here, not in dev, so the
+# budget's wiring survives dev being destroyed. Cloud Billing grants itself publish rights on
+# it when the budget is connected.
+resource "google_pubsub_topic" "budget" {
+  project = var.project_id
+  name    = "budget-notifications"
+
+  message_retention_duration = "86400s" # a day: a guard down briefly still gets the last ones
+
+  depends_on = [google_project_service.apis]
+}
+
 module "budget" {
   source = "../modules/budget"
 
@@ -151,6 +165,7 @@ module "budget" {
   amount             = var.monthly_budget
   currency_code      = var.budget_currency
   thresholds         = [0.5, 0.9, 1.0]
+  pubsub_topic       = google_pubsub_topic.budget.id
 
   depends_on = [google_project_service.apis]
 }

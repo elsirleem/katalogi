@@ -2,7 +2,7 @@
 
 Unified movie and series metadata platform. Katalogi ingests TMDB, IMDb and Wikidata, matches the same title across all three into one golden record, and serves it through a REST API. It starts as a local Docker stack and is then migrated to GCP with Terraform.
 
-> **Status:** Phases 0–5 done; next is Phase 6 (observability and hardening). The local platform from Phase 1 runs as before, the same pipeline runs on GCP every day at 03:00 Helsinki time ([docs/MIGRATION.md](docs/MIGRATION.md)), the API is on Cloud Run, and it has semantic search and similar titles. The full brief and build phases are in [CLAUDE.md](CLAUDE.md).
+> **Status:** Phases 0–6 done; next is Phase 7 (showcase). The local platform from Phase 1 runs as before, the same pipeline runs on GCP every day at 03:00 Helsinki time ([docs/MIGRATION.md](docs/MIGRATION.md)), the API is on Cloud Run with semantic search and similar titles, and failures raise alerts. The full brief and build phases are in [CLAUDE.md](CLAUDE.md).
 
 ## How it works (Phase 1)
 
@@ -132,6 +132,22 @@ Every run logs an `ai_cost` line per AI step:
 | Nightly embeddings | only titles whose text changed | cents a month |
 | Finnish overviews | at most 50 titles a night, capped at 400,000 characters a month | $0: Cloud Translation's first 500,000 characters a month are free |
 | One semantic search | 20 MiB of BigQuery | $0 inside the free 1 TiB a month (about 50,000 searches) |
+
+## Hardening (Phase 6)
+
+- **Request limits:** each caller may send 60 requests a minute, 10 of them semantic searches; over that, 429 with `Retry-After`. The caller is the address Google's front end adds, so a made-up `X-Forwarded-For` doesn't get around it.
+- **Kill switch:** the billing budget publishes the month's spend to Pub/Sub. Once it reaches the €10 budget, `budget-guard` removes public access to the API, so strangers are turned away by Google, unbilled. `make plan-dev && make apply-dev` opens it again ([ADR-0011](docs/adr/0011-limits-alerts-and-the-kill-switch.md)).
+- **Alerts** (Cloud Monitoring > Alerting), each with a runbook:
+  - a job failed or was cancelled;
+  - the daily pipeline failed;
+  - no successful publish in 36 h;
+  - over 5% server errors on a service;
+  - the kill switch tripped.
+  - Every alert is also published to the `alerts` topic: `make alerts-dev` lists the week's alerts.
+- **Fresh sources or no build:** after ingest, `dbt source freshness` fails the run if any source's newest data is over 36 h old.
+- **Re-runs repair:** every job replaces its own data for the date, and `publish` makes Atlas exactly the build: it writes each title with its similar titles in one write, and removes titles the build dropped. Re-running a broken day fixes it, with nothing to clean up by hand.
+- **Tested by breaking it** (2026-12-17): a run forced to fail its match-rate test fired both failure alerts, and a plain re-run of the same date restored everything with no duplicates (ADR-0011).
+- **`make bench-dev`** waits out a 429 instead of failing, so its 300 lookups take about 5 minutes.
 
 ## Cloud infrastructure
 

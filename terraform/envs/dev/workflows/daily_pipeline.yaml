@@ -1,10 +1,12 @@
-# Daily pipeline (ADR-0007): ingest IMDb, Wikidata and TMDB, translate missing Finnish
-# overviews, build with dbt (including embeddings), publish to MongoDB. Each step runs a
-# Cloud Run job and waits for it to finish. The first failure stops the run, so a half-built
-# day is never published.
+# Daily pipeline (ADR-0007): ingest IMDb, Wikidata and TMDB, check they're fresh, translate
+# missing Finnish overviews, build with dbt (including embeddings), publish to MongoDB. Each
+# step runs a Cloud Run job and waits for it to finish. The first failure stops the run, so a
+# half-built day is never published.
 #
 # Argument: {"run_date": "YYYY-MM-DD"} runs (or re-runs) that day. Default: today in UTC.
 # Every job replaces its own data for the date, so re-running a day is safe.
+# Optional "dbt_vars": more dbt vars for this run's build. The alert drill uses
+# {"min_match_rate": 1.01} to make the build fail on purpose (ADR-0011).
 
 main:
   params: [args]
@@ -14,6 +16,7 @@ main:
           - project: ${sys.get_env("GOOGLE_CLOUD_PROJECT_ID")}
           - region: ${sys.get_env("GOOGLE_CLOUD_LOCATION")}
           - run_date: ${text.substring(time.format(sys.now()), 0, 10)}
+          - extra_dbt_vars: {}
     - date_from_argument:
         switch:
           - condition: ${args != null}
@@ -21,10 +24,12 @@ main:
               - use_given_date:
                   assign:
                     - run_date: ${default(map.get(args, "run_date"), run_date)}
+                    - extra_dbt_vars: ${default(map.get(args, "dbt_vars"), extra_dbt_vars)}
     - dbt_vars:
         assign:
           - dbt_vars_map:
               run_date: ${run_date}
+          - dbt_vars_map: ${map.merge(extra_dbt_vars, dbt_vars_map)} # run_date always wins
           - dbt_vars: ${json.encode_to_string(dbt_vars_map)}
     - ingest_imdb:
         call: run_job
@@ -47,6 +52,15 @@ main:
           region: ${region}
           job: ingest-tmdb
           job_args: ["ingest-tmdb", "--date", "${run_date}"]
+    # Fails the run if a source's newest data is over 36 h old, even when its ingest job
+    # "succeeded" (dbt/models/sources.yml).
+    - check_freshness:
+        call: run_job
+        args:
+          project: ${project}
+          region: ${region}
+          job: transform
+          job_args: ["source", "freshness"]
     # Before dbt, so tonight's build already includes the new translations (ADR-0010).
     - ai_overviews:
         call: run_job
@@ -73,7 +87,7 @@ main:
         return: ${"pipeline finished for " + run_date}
 
 # Run one Cloud Run job with the given arguments and wait for it. A failed execution raises,
-# which fails the workflow.
+# which fails the workflow. A cancelled one doesn't raise by itself, so it is checked too.
 run_job:
   params: [project, region, job, job_args]
   steps:
@@ -95,7 +109,16 @@ run_job:
                 - args: ${job_args}
           connector_params:
             timeout: 14400 # a full TMDB refresh can take hours; daily runs take minutes
-        result: execution
+        result: operation
+    # The connector raises on a failed execution, not a cancelled one: check it succeeded.
+    # The result is the finished operation; its response is the job's Execution.
+    - check_succeeded:
+        assign:
+          - execution_name: ${default(map.get(operation, ["response", "name"]), operation.name)}
+    - fail_unless_succeeded:
+        switch:
+          - condition: ${default(map.get(operation, ["response", "succeededCount"]), 0) < 1}
+            raise: '${"job " + job + " did not succeed (cancelled?): " + execution_name}'
     - log_finished:
         call: sys.log
         args:
@@ -103,4 +126,4 @@ run_job:
           json:
             event: job_finished
             job: ${job}
-            execution: ${execution.name}
+            execution: ${execution_name}

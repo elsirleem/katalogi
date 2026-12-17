@@ -4,7 +4,7 @@ import pytest
 from google.cloud import bigquery
 
 from katalogi.serving import publish
-from katalogi.serving.mongo import MongoTitleRepository, Neighbour
+from katalogi.serving.mongo import MongoTitleRepository, Neighbour, Replaced
 from tests.unit.api.test_api import SHAWSHANK
 
 
@@ -35,20 +35,19 @@ class FakeBigQuery:
 
 
 class FakeRepository:
-    def __init__(self) -> None:
+    def __init__(self, removed: list[str] | None = None) -> None:
         self.written: list[Any] = []
         self.indexed = False
+        self.removed = removed or []
 
     def ensure_indexes(self) -> None:
         self.indexed = True
 
-    def upsert_many(self, titles: Any) -> int:
+    def replace_catalogue(self, titles: Any, similar: Any, max_removed_fraction: float) -> Replaced:
         self.written.extend(titles)
-        return len(self.written)
-
-    def set_similar(self, neighbours: Any) -> int:
-        self.neighbours = dict(neighbours)
-        return len(self.neighbours)
+        self.neighbours = similar
+        self.max_removed_fraction = max_removed_fraction
+        return Replaced(len(self.written), self.removed)
 
     def count(self) -> int:
         return len(self.written)
@@ -65,7 +64,7 @@ def run(
     )
 
 
-def test_neighbours_are_stored_after_the_records() -> None:
+def test_neighbours_are_written_with_the_records() -> None:
     repository = FakeRepository()
     similar = [
         {
@@ -92,3 +91,13 @@ def test_an_empty_mart_is_refused() -> None:
     with pytest.raises(RuntimeError, match="empty"):
         run([], repository)
     assert repository.written == []
+
+
+def test_publish_passes_its_removal_limit_and_reports_what_left() -> None:
+    repository = FakeRepository(removed=["kt_00000000000000aa"])
+    client = cast(bigquery.Client, FakeBigQuery([SHAWSHANK.model_dump()]))
+
+    publish.run(client, "p.marts.golden_titles", cast(MongoTitleRepository, repository), None, 0.2)
+
+    assert repository.max_removed_fraction == 0.2
+    assert repository.neighbours is None  # no similar table: records are written without

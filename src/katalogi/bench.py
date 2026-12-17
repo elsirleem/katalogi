@@ -4,13 +4,16 @@ Each lookup is timed twice: by the client, end to end, and by the app itself (it
 Server-Timing header), so network time and app time can be told apart. The first request is
 reported on its own: if the service had scaled to zero, it includes a cold start.
 
+The API limits each caller's requests a minute (ADR-0011). Over the limit, the bench waits
+as the API asks and doesn't count the wait, so a full run takes a few minutes.
+
     KATALOGI_API_URL=https://... KATALOGI_API_KEY=... katalogi bench
 """
 
 import math
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 
 import httpx
@@ -34,10 +37,16 @@ def percentile(values: Sequence[float], p: float) -> float:
     return ordered[max(0, math.ceil(p / 100 * len(ordered)) - 1)]
 
 
-def timed_get(client: httpx.Client, path: str) -> Sample:
-    start = time.perf_counter()
-    response = client.get(path)
-    client_ms = (time.perf_counter() - start) * 1000
+def timed_get(
+    client: httpx.Client, path: str, sleep: Callable[[float], None] = time.sleep
+) -> Sample:
+    while True:
+        start = time.perf_counter()
+        response = client.get(path)
+        client_ms = (time.perf_counter() - start) * 1000
+        if response.status_code != 429:
+            break
+        sleep(float(response.headers.get("Retry-After", "1")))  # the rate limit: wait, retry
     response.raise_for_status()
     match = _SERVER_TIMING.search(response.headers.get("Server-Timing", ""))
     return Sample(client_ms, float(match.group(1)) if match else None)
