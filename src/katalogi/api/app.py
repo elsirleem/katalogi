@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI
 from katalogi import __version__
 from katalogi.api.deps import request_context, require_api_key
 from katalogi.api.errors import install_error_handlers
-from katalogi.api.routes import health_router, titles_router
+from katalogi.api.routes import availability_router, health_router, titles_router
 from katalogi.config import Settings, get_settings
 from katalogi.log import configure_logging
 from katalogi.serving.mongo import MongoTitleRepository, TitleRepository
@@ -50,4 +50,5 @@ def create_app(
     install_error_handlers(app)
     app.include_router(health_router)
     app.include_router(titles_router, dependencies=[Depends(require_api_key)])
+    app.include_router(availability_router, dependencies=[Depends(require_api_key)])
     return app

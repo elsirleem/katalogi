@@ -1,18 +1,58 @@
 """MongoDB serving store: golden records keyed by katalogi_id."""
 
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from datetime import datetime
 from itertools import batched
 from typing import Any, Literal, Protocol, Self
 
-from pymongo import ASCENDING, MongoClient, ReplaceOne
+from pymongo import ASCENDING, DESCENDING, TEXT, MongoClient, ReplaceOne
 from pymongo.collection import Collection
 
 from katalogi.config import Settings
-from katalogi.models import GoldenTitle, TitleType
+from katalogi.models import (
+    AvailabilityType,
+    GoldenTitle,
+    ProviderCount,
+    TitleSummary,
+    TitleType,
+)
 
 ExternalSource = Literal["imdb", "wikidata", "tmdb_movie", "tmdb_tv"]
 Document = dict[str, Any]
+
+VOTES = "ratings.imdb.votes"
+# Lists are ordered most-voted first; katalogi_id breaks ties, so the order is total and a
+# page boundary is one exact position (keyset pagination: no skipped or repeated titles).
+LIST_ORDER = [(VOTES, DESCENDING), ("_id", ASCENDING)]
+SUMMARY_PROJECTION: Document = {"_id": 0} | dict.fromkeys(TitleSummary.model_fields, 1)
+
+
+@dataclass(frozen=True)
+class TitleFilter:
+    """What a list must match: every filter given, all at once."""
+
+    q: str | None = None  # every word must appear in one of the titles
+    type: TitleType | None = None
+    year_from: int | None = None
+    year_to: int | None = None
+    genre: str | None = None
+    provider: str | None = None
+    availability: AvailabilityType | None = None
+    available: bool = False  # on at least one Finnish provider
+
+
+@dataclass(frozen=True)
+class Position:
+    """The last title of a page, in list order. The next page starts right after it."""
+
+    imdb_votes: int | None
+    katalogi_id: str
+
+    @classmethod
+    def of(cls, title: TitleSummary) -> Self:
+        votes = title.ratings.imdb.votes if title.ratings.imdb else None
+        return cls(votes, title.katalogi_id)
 
 
 class TitleRepository(Protocol):
@@ -20,8 +60,61 @@ class TitleRepository(Protocol):
 
     def get_by_external(self, source: ExternalSource, external_id: str) -> GoldenTitle | None: ...
 
+    def list_titles(
+        self, title_filter: TitleFilter, after: Position | None, limit: int
+    ) -> list[TitleSummary]:
+        """Up to `limit` matching titles, in list order, starting after `after`."""
+        ...
+
+    def providers(self) -> list[ProviderCount]:
+        """Every Finnish provider with how many titles it has, most first."""
+        ...
+
     def ping(self) -> None:
         """Raise if the store is unreachable."""
+
+
+def search_phrase(q: str) -> str:
+    """$text matches any bare word, but every quoted phrase: quote each word to require all."""
+    words = (word.replace('"', "") for word in q.split())
+    return " ".join(f'"{word}"' for word in words if word)
+
+
+def after_clause(position: Position) -> Document:
+    """Titles that come after `position` in list order (missing votes sort last)."""
+    if position.imdb_votes is None:
+        return {VOTES: None, "_id": {"$gt": position.katalogi_id}}
+    return {
+        "$or": [
+            {VOTES: {"$lt": position.imdb_votes}},
+            {VOTES: position.imdb_votes, "_id": {"$gt": position.katalogi_id}},
+            {VOTES: None},
+        ]
+    }
+
+
+def list_query(title_filter: TitleFilter, after: Position | None) -> Document:
+    f = title_filter
+    clauses: list[Document] = []
+    if f.q and (phrase := search_phrase(f.q)):
+        clauses.append({"$text": {"$search": phrase}})
+    if f.type:
+        clauses.append({"type": f.type})
+    year = {op: v for op, v in (("$gte", f.year_from), ("$lte", f.year_to)) if v is not None}
+    if year:
+        clauses.append({"year": year})
+    if f.genre:
+        clauses.append({"genres": f.genre})
+    offer = {k: v for k, v in (("provider", f.provider), ("type", f.availability)) if v}
+    if offer:
+        clauses.append({"availability_fi": {"$elemMatch": offer}})
+    elif f.available:
+        clauses.append({"availability_fi.0": {"$exists": True}})
+    if after is not None:
+        clauses.append(after_clause(after))
+    if len(clauses) > 1:
+        return {"$and": clauses}
+    return clauses[0] if clauses else {}
 
 
 def external_filter(source: ExternalSource, external_id: str) -> Document:
@@ -63,6 +156,14 @@ class MongoTitleRepository:
             partialFilterExpression={"ids.tmdb": {"$type": "int"}},
         )
         self._titles.create_index([("ids.wikidata", ASCENDING)])
+        # For GET /titles and /availability: the list order, `q`, and the provider filter.
+        self._titles.create_index(LIST_ORDER, name="list_order")
+        self._titles.create_index(
+            [("title.original", TEXT), ("title.en", TEXT), ("title.fi", TEXT)],
+            name="title_text",
+            default_language="none",  # titles mix languages: no stemming or stop words
+        )
+        self._titles.create_index([("availability_fi.provider", ASCENDING)])
 
     def upsert_many(self, titles: Iterable[GoldenTitle], batch_size: int = 1000) -> int:
         """Insert or replace by katalogi_id, so re-publishing the same build changes nothing."""
@@ -92,6 +193,25 @@ class MongoTitleRepository:
 
     def get_by_external(self, source: ExternalSource, external_id: str) -> GoldenTitle | None:
         return _from_document(self._titles.find_one(external_filter(source, external_id)))
+
+    def list_titles(
+        self, title_filter: TitleFilter, after: Position | None, limit: int
+    ) -> list[TitleSummary]:
+        found = self._titles.find(list_query(title_filter, after), SUMMARY_PROJECTION)
+        return [TitleSummary.model_validate(doc) for doc in found.sort(LIST_ORDER).limit(limit)]
+
+    def providers(self) -> list[ProviderCount]:
+        pipeline: list[Document] = [
+            {"$unwind": "$availability_fi"},
+            # A title can be on one provider several ways (rent and buy): count it once.
+            {"$group": {"_id": {"provider": "$availability_fi.provider", "title": "$_id"}}},
+            {"$group": {"_id": "$_id.provider", "titles": {"$sum": 1}}},
+            {"$sort": {"titles": DESCENDING, "_id": ASCENDING}},
+        ]
+        return [
+            ProviderCount(provider=doc["_id"], titles=doc["titles"])
+            for doc in self._titles.aggregate(pipeline)
+        ]
 
     def iter_all(self) -> Iterator[GoldenTitle]:
         for doc in self._titles.find({}).sort("_id", ASCENDING):
