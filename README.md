@@ -1,40 +1,81 @@
 # Katalogi
 
-Unified movie and series metadata platform. Katalogi ingests TMDB, IMDb and Wikidata, matches the same title across all three into one golden record, and serves it through a REST API. It starts as a local Docker stack and is then migrated to GCP with Terraform.
+[![CI](https://github.com/elsirleem/katalogi/actions/workflows/ci.yml/badge.svg)](https://github.com/elsirleem/katalogi/actions/workflows/ci.yml)
+[![Deploy](https://github.com/elsirleem/katalogi/actions/workflows/deploy.yml/badge.svg)](https://github.com/elsirleem/katalogi/actions/workflows/deploy.yml)
 
-> **Status:** Phases 0–6 done; next is Phase 7 (showcase). The local platform from Phase 1 runs as before, the same pipeline runs on GCP every day at 03:00 Helsinki time ([docs/MIGRATION.md](docs/MIGRATION.md)), the API is on Cloud Run with semantic search and similar titles, and failures raise alerts. The full brief and build phases are in [CLAUDE.md](CLAUDE.md).
+**A movie and series metadata platform on GCP.** Every night it pulls titles from TMDB, IMDb and Wikidata, works out which records describe the same film or series, merges them into one *golden record* per title, and serves those records through a REST API with semantic search. All infrastructure is in Terraform. It started as a local Docker stack with MariaDB, and was then migrated to BigQuery and MongoDB Atlas.
 
-## How it works (Phase 1)
+> **Status (2026-12-17):** all seven build phases are done ([CLAUDE.md](CLAUDE.md) has the brief). The pipeline runs unattended every night at 03:00 Helsinki time, and the API is live on Cloud Run.
 
+## The problem
+
+Three public sources each know part of the picture, and none of them agree on ids:
+
+| Source | What it adds | Its id for *The Shawshank Redemption* |
+|---|---|---|
+| IMDb datasets | Titles, years, runtimes, ratings, Finnish titles | `tt0111161` |
+| TMDB API | Finnish and English overviews, credits, where to stream it in Finland | `278` |
+| Wikidata | The links between the other two, and country of origin | `Q172241` |
+
+Katalogi links them by shared ids, falls back to fuzzy matching when ids are missing, and publishes one record per title. Each record says which rule matched it and how confident the match is. An app can then ask one API instead of three sources.
+
+## At a glance
+
+| | |
+|---|---|
+| Titles served | 2,998: the 3,000 most-voted IMDb movies and series (a config value), 2 left unmatched for review |
+| Match rate | 99.9%: 2,997 linked through TMDB's IMDb id, 1 through Wikidata |
+| Finnish coverage | Finnish overview on all 2,998 (145 machine-translated and flagged); Finnish title on 1,983 |
+| API latency (id lookup) | p95 46 ms inside Cloud Run, 89 ms from Amsterdam: target was 200 ms |
+| Semantic search | about 1.3 s, 80 ms when cached; five tested example queries below |
+| Tests | 226 unit, 33 integration against real databases, 9 against the deployed API after every deploy |
+| Cloud cost | €0.00 billed for December so far, under a €10/month budget with a kill switch |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph sources [Sources]
+        imdb[IMDb datasets]
+        wd[Wikidata SPARQL]
+        tmdb[TMDB API]
+    end
+
+    sched[Cloud Scheduler<br/>03:00] --> wf[Workflows<br/>daily-pipeline]
+    wf --> ingest[Cloud Run jobs<br/>ingest-imdb · ingest-wikidata · ingest-tmdb]
+    sources --> ingest
+    ingest --> gcs[(GCS raw zone<br/>immutable, by date)]
+    ingest --> raw[(BigQuery raw)]
+    ingest -->|title-changed| ps{{"Pub/Sub"}}
+
+    raw --> dbt[dbt in BigQuery<br/>staging → matching → golden_titles<br/>embeddings · similar titles]
+    vertex[Vertex AI embeddings] <--> dbt
+    dbt --> publish[publish job]
+    publish --> atlas[(MongoDB Atlas)]
+    ps --> sync[serving-sync] --> atlas
+
+    atlas --> api[FastAPI on Cloud Run]
+    dbt -.->|VECTOR_SEARCH| api
+    api --> client(["Apps / curl"])
 ```
-make ingest:  IMDb dumps ──┐
-              Wikidata ────┼─▶ MariaDB raw tables ─▶ matching ─▶ MongoDB golden records
-              TMDB API ────┘   (one partition per day)            ▲
-make up:                                                   FastAPI ┘  GET /titles/...
-```
 
-1. **IMDb:** download `title.basics`, `title.ratings` and `title.akas`; keep movies and series with at least `MIN_IMDB_VOTES` votes, most-voted first, up to `INGEST_LIMIT`.
-2. **Wikidata:** look up each IMDb id to get its Wikidata item, TMDB id and country of origin.
-3. **TMDB:** fetch each title once, with Finnish and English text, credits, IMDb cross-reference and Finnish streaming availability.
-4. **Build:** link records by shared ids, fall back to fuzzy matching ([ADR-0002](docs/adr/0002-entity-resolution.md)), merge fields by the brief's precedence rules, upsert into MongoDB. Unmatched titles go to the `match_rejects` table.
+- **Nightly batch:** a workflow runs each Cloud Run job in turn. Ingest writes raw files to GCS and date-partitioned BigQuery tables. Then dbt matches, merges and tests the data, embeds it, and finds each title's similar titles. Finally `publish` copies the result to MongoDB Atlas.
+- **Events in between:** each TMDB change is a Pub/Sub event. `serving-sync` applies it to Atlas straight away, and the next nightly build overwrites it with the full record ([ADR-0003](docs/adr/0003-batch-and-event-hybrid.md)).
+- **Serving:** the API reads Atlas for lookups and lists, and asks BigQuery only for semantic search.
+- **Around it:** Secret Manager for credentials, Cloud Monitoring alerts, a billing budget that can switch the public API off, and GitHub Actions with keyless deploys.
 
-Every step is idempotent for a given date: re-running replaces that date's data.
+## Try the API
 
-## Run it locally
-
-Requires Docker and `make`. You also need a free [TMDB API Read Access Token](https://www.themoviedb.org/settings/api).
+The API is public but needs a key, which is shared privately. Interactive docs are at `/docs` on the API's URL.
 
 ```bash
-cp .env.example .env    # set the passwords, API_KEY and TMDB_READ_ACCESS_TOKEN
-make up                 # build and start MariaDB, MongoDB and the API
-make ingest             # run the pipeline once (a few minutes with the default 3,000 titles)
-```
+URL=$(terraform -chdir=terraform/envs/dev output -raw api_url)
+KEY=$(gcloud secrets versions access latest --secret=api-key --project=katalogi-dev)
 
-Then query the API (interactive docs at http://127.0.0.1:8000/docs):
-
-```bash
-KEY=$(grep '^API_KEY=' .env | cut -d= -f2)
-curl -s -H "X-API-Key: $KEY" http://127.0.0.1:8000/titles/by-external/imdb/tt0111161
+curl -s -H "X-API-Key: $KEY" "$URL/titles/by-external/imdb/tt0111161"            # one golden record
+curl -s -H "X-API-Key: $KEY" "$URL/titles?genre=Crime&year_from=2015&limit=5"      # filtered list
+curl -s -H "X-API-Key: $KEY" "$URL/availability?provider=Netflix&limit=5"          # what's on a Finnish provider
+curl -s -H "X-API-Key: $KEY" --get "$URL/search/semantic" --data-urlencode "q=mafia family saga"
 ```
 
 | Endpoint | Purpose |
@@ -43,73 +84,40 @@ curl -s -H "X-API-Key: $KEY" http://127.0.0.1:8000/titles/by-external/imdb/tt011
 | `GET /titles/{katalogi_id}` | Full golden record |
 | `GET /titles/by-external/{source}/{id}` | Lookup by `imdb`, `wikidata`, `tmdb_movie` or `tmdb_tv` id |
 | `GET /titles?q=&type=&year_from=&year_to=&genre=&limit=&cursor=` | Titles matching every filter given, most IMDb votes first. `q` matches words in the original, English or Finnish title, ignoring case and accents |
+| `GET /titles/{katalogi_id}/similar?limit=` | The 10 nearest titles by meaning, with a score |
+| `GET /search/semantic?q=&limit=` | Titles closest in meaning to a description, in English or Finnish |
 | `GET /availability?region=FI&provider=&type=&limit=&cursor=` | Titles on a Finnish provider (`type`: `flatrate`, `rent` or `buy`) |
 | `GET /availability/providers` | Provider names, with how many titles each has |
-| `GET /titles/{katalogi_id}/similar?limit=` | The 10 nearest titles by meaning, with a score (GCP only; empty locally) |
-| `GET /search/semantic?q=&limit=` | Titles closest in meaning to a description, in English or Finnish (GCP only; 503 locally) |
 
-Lists return summaries and a `next_cursor`: pass it back as `cursor` for the next page, until it's `null`.
+- **Paging:** lists return summaries and a `next_cursor`. Pass it back as `cursor` until it's `null`.
+- **Errors:** always `{"error": {"code", "message", "request_id"}}`. Every response carries an `X-Request-ID`, which is also in the logs.
+- **Limits:** each caller gets 60 requests a minute, 10 of them semantic searches. Over that, the answer is 429 with `Retry-After`.
+- **A guided tour:** [`scripts/demo.sh`](scripts/demo.sh) runs these calls one step at a time, for a 2-minute demo.
 
-`make down` stops everything; data stays in Docker volumes.
+## How it works
 
-## On GCP (Phase 3)
+1. **Ingest** ([`src/katalogi/ingest`](src/katalogi/ingest), [`sources`](src/katalogi/sources)):
+   - **IMDb:** the daily dumps, kept to movies and series with enough votes.
+   - **Wikidata:** a SPARQL lookup of each IMDb id, in batches.
+   - **TMDB:** each title in Finnish and English with credits and Finnish streaming providers, then only what TMDB's `/changes` feed lists each day after.
+   - Clients retry with backoff and stay under the rate limits.
+   - Raw data is never edited: each run writes new files, and each BigQuery partition holds the latest run of its date.
+2. **Entity resolution** ([`dbt/models/intermediate`](dbt/models/intermediate), [ADR-0002](docs/adr/0002-entity-resolution.md)):
+   - **Ids first:** TMDB's own IMDb cross-reference, then Wikidata's.
+   - **Fuzzy fallback:** normalised title, year ±1, type and runtime ±10 min, scored and accepted above a threshold.
+   - Each record keeps its `match.method` and `match.confidence`. Rejects go to `marts.match_rejects`.
+   - `katalogi_id` is a stable hash of the IMDb id, or of the TMDB id when there is no IMDb id.
+3. **Golden records** ([`golden_titles.sql`](dbt/models/marts/golden_titles.sql)): fields are merged by fixed precedence, e.g. the Finnish title comes from TMDB, else IMDb's Finnish alias. Ratings from IMDb and TMDB are kept side by side, never averaged.
+4. **Serve:** `publish` makes Atlas exactly the build. It writes each record with its similar titles in one write, and removes titles the build dropped. The API reads Atlas through typed Pydantic schemas.
+5. **AI:**
+   - Vertex AI embeddings of each title's text, built incrementally in BigQuery.
+   - Similar titles precomputed nightly with `VECTOR_SEARCH`.
+   - Live semantic search, with every cost capped.
+   - Missing Finnish overviews machine-translated and flagged `fi_ai_generated` ([ADR-0004](docs/adr/0004-bigquery-vector-search.md), [ADR-0010](docs/adr/0010-ai-features-on-a-free-account.md)).
 
-```
-Cloud Scheduler 03:00 ─▶ Workflows "daily-pipeline", one Cloud Run job after another:
-  ingest-imdb ─▶ ingest-wikidata ─▶ ingest-tmdb ─▶ transform (dbt) ─▶ publish
-       │                                  │              │                │
-       └──── GCS raw/{source}/{date}/ ────┤     BigQuery raw ─▶ staging ─▶ intermediate ─▶ marts.golden_titles
-             + BigQuery raw.* partitions  │                                                       │
-                                          └─▶ Pub/Sub title-changed ─┬─▶ raw.title_change_events  ▼
-                                                                     └─▶ serving-sync ─▶ MongoDB Atlas
-```
+### Example semantic searches
 
-- **Same ingest code, cloud storage:** with `STORAGE_BACKEND=gcp` the jobs write gzipped NDJSON to the raw bucket and load it into date-partitioned BigQuery tables. TMDB is incremental: only titles its `/changes` feed lists are refetched, and each one is announced as a `title-changed` event.
-- **Entity resolution in dbt:** the Python matching rules, ported to SQL (`dbt/`). The cloud build matches the local one exactly on this dataset; the fuzzy path is stress-tested against Python to bound the tolerance ([docs/MIGRATION.md](docs/MIGRATION.md)).
-- **Batch + events:** `publish` copies the day's golden records to Atlas; between builds, `serving-sync` applies TMDB changes from the events, newest wins ([ADR-0003](docs/adr/0003-batch-and-event-hybrid.md)).
-- **One identity per workload**, each with roles on the resources it touches; secrets from Secret Manager, read at start.
-
-## The API on Cloud Run (Phase 4)
-
-The same image serves the API from Cloud Run, scaling to zero when idle. Every merge to `main` deploys it and then runs [`tests/dev`](tests/dev/test_api.py) against it with the real data.
-
-```bash
-URL=$(terraform -chdir=terraform/envs/dev output -raw api_url)
-KEY=$(gcloud secrets versions access latest --secret=api-key --project=katalogi-dev)
-curl -s -H "X-API-Key: $KEY" "$URL/titles?q=shawshank&limit=1"
-make test-dev    # the deployed API's tests, from your machine
-make bench-dev   # id-lookup latency, client and app side
-```
-
-- **Public URL, private key.** Anyone can reach the URL, but every data endpoint needs the key, which Terraform generates into Secret Manager. Share it privately; don't publish it. Why public, and what that costs: [ADR-0009](docs/adr/0009-api-on-cloud-run.md).
-- **Latency:** p95 is 46 ms in Cloud Run and 89 ms seen from Amsterdam, against a 200 ms target. Most of it is the round trip to Atlas.
-- **Cold start:** after a while idle, the first request takes about 5 s while an instance starts. Before showing it to someone, open `/health` a minute ahead.
-
-## AI features (Phase 5)
-
-```
-nightly   golden_titles ─▶ ai-overviews ─▶ Cloud Translation ─▶ ai.fi_overviews ─▶ (dbt) overview.fi, flagged
-          golden_titles ─▶ title_embeddings ─▶ title_similar ─▶ publish ─▶ MongoDB "similar"
-                           (Vertex AI via        (VECTOR_SEARCH,
-                            BigQuery ML)          top 10 each)
-per call  /search/semantic ─▶ BigQuery: embed the query + VECTOR_SEARCH ─▶ summaries from MongoDB
-```
-
-- **Embeddings:** every title's names, type, year, genres and overview, embedded by Vertex AI's `gemini-embedding-001` (768 dimensions) through a BigQuery ML remote model. dbt re-embeds only titles whose text changed.
-- **Similar titles:** computed nightly for every title, so `/similar` is a plain MongoDB lookup.
-- **Semantic search:** live. One BigQuery query embeds the text you send and finds the nearest titles: about 1.3 s seen from Amsterdam, 80 ms for a repeat answered from the cache. Every search is capped: at most 100 MiB billed per query, and daily BigQuery quotas for the API and the project.
-- **Finnish overviews:** 145 titles had an English overview but no Finnish one from TMDB. `ai-overviews` translates them with Cloud Translation, at most 50 a night, flagged `overview.fi_ai_generated` with the method in `lineage.ai_generator` (`cloud-translation-v3/nmt@1`). All 145 are done; new titles are translated the night they arrive. TMDB's Finnish always wins.
-- **Free-account constraints:** the billing account is a free trial, which can't call Gemini text models. Translation stands in for generated synopses ([ADR-0010](docs/adr/0010-ai-features-on-a-free-account.md)).
-
-```bash
-curl -s -H "X-API-Key: $KEY" --get "$URL/search/semantic" --data-urlencode "q=mafia family saga" -d limit=5
-curl -s -H "X-API-Key: $KEY" "$URL/titles/kt_958c9df0c86c28c5/similar?limit=5"   # The Shawshank Redemption
-make ai-costs-dev   # the last day's AI cost lines
-```
-
-### Example searches
-
-The top 5 for each query, from the dev API on 2026-12-17 (3,000 titles, most IMDb votes first):
+The top 5 for each query, from the dev API on 2026-12-17:
 
 | Query | Top 5 (score) |
 |---|---|
@@ -119,45 +127,125 @@ The top 5 for each query, from the dev API on 2026-12-17 (3,000 titles, most IMD
 | `dinosaurs brought back to life in a theme park` | Jurassic Park (0.72) · Jurassic World (0.70) · The Lost World: Jurassic Park (0.65) · Jurassic World: Fallen Kingdom (0.64) · Jurassic World: Dominion (0.64) |
 | `elokuva sodasta ja ystävyydestä` (Finnish: "a film about war and friendship") | War Horse (0.73) · Saving Private Ryan (0.71) · We Were Soldiers (0.71) · Im Westen nichts Neues (0.70) · The Deer Hunter (0.70) |
 
-- **What the results show:** a plot described without the title's name finds it (Shawshank), a Finnish query matches titles described in English, and a theme finds a whole franchise.
-- **The Nordic query:** the catalogue's 3,000 most-voted titles have no Nordic crime series, so the nearest are dark crime series from elsewhere, two of them from Danish originals (*The Killing*, *Dept. Q*). Countries aren't part of the embedded text yet.
+- **What they show:** a plot described without its title finds it (Shawshank), Finnish queries match English text, and a theme finds a whole franchise.
+- **The Nordic query:** the 3,000 most-voted titles include no Nordic crime series, so it finds dark crime series from elsewhere, two of them adapted from Danish originals (*The Killing*, *Dept. Q*).
 
-### What it costs
+## Reliability and data quality
 
-Every run logs an `ai_cost` line per AI step:
-
-| Step | Measured | Cost |
-|---|---|---|
-| Embedding all 2,998 titles (first run) | 231,240 tokens | $0.035 |
-| Nightly embeddings | only titles whose text changed | cents a month |
-| Finnish overviews | at most 50 titles a night, capped at 400,000 characters a month | $0: Cloud Translation's first 500,000 characters a month are free |
-| One semantic search | 20 MiB of BigQuery | $0 inside the free 1 TiB a month (about 50,000 searches) |
-
-## Hardening (Phase 6)
-
-- **Request limits:** each caller may send 60 requests a minute, 10 of them semantic searches; over that, 429 with `Retry-After`. The caller is the address Google's front end adds, so a made-up `X-Forwarded-For` doesn't get around it.
-- **Kill switch:** the billing budget publishes the month's spend to Pub/Sub. Once it reaches the €10 budget, `budget-guard` removes public access to the API, so strangers are turned away by Google, unbilled. `make plan-dev && make apply-dev` opens it again ([ADR-0011](docs/adr/0011-limits-alerts-and-the-kill-switch.md)).
-- **Alerts** (Cloud Monitoring > Alerting), each with a runbook:
+- **dbt tests on every build:**
+  - keys unique and not null;
+  - relationships between layers;
+  - source freshness, failing at 36 h;
+  - a minimum match rate of 95%.
+  - A failing test stops the run before `publish`, so Atlas keeps the last good build.
+- **Alerts** (Cloud Monitoring, each with a runbook):
   - a job failed or was cancelled;
   - the daily pipeline failed;
   - no successful publish in 36 h;
   - over 5% server errors on a service;
-  - the kill switch tripped.
-  - Every alert is also published to the `alerts` topic: `make alerts-dev` lists the week's alerts.
-- **Fresh sources or no build:** after ingest, `dbt source freshness` fails the run if any source's newest data is over 36 h old.
-- **Re-runs repair:** every job replaces its own data for the date, and `publish` makes Atlas exactly the build: it writes each title with its similar titles in one write, and removes titles the build dropped. Re-running a broken day fixes it, with nothing to clean up by hand.
-- **Tested by breaking it** (2026-12-17): a run forced to fail its match-rate test fired both failure alerts, and a plain re-run of the same date restored everything with no duplicates (ADR-0011).
-- **`make bench-dev`** waits out a 429 instead of failing, so its 300 lookups take about 5 minutes.
+  - the budget kill switch tripped.
+  - Every alert is also published to Pub/Sub, and `make alerts-dev` lists the week's alerts.
+- **Re-runs repair:** every job replaces its own data for the date, so running a date again fixes it with nothing to clean up by hand. `publish` refuses to delete more than 10% of the served titles in one go, because that looks like a broken build.
+- **Tested by breaking it** (2026-12-17): a run was forced to fail its match-rate test. Both failure alerts fired, Atlas kept serving the previous build, and a plain re-run of the same date restored everything with no duplicates ([ADR-0011](docs/adr/0011-limits-alerts-and-the-kill-switch.md)).
+- **Structured JSON logs** everywhere, with the request id on every API log line.
 
-## Cloud infrastructure
+## Design decisions
 
-All GCP infrastructure, and the Atlas cluster, is in [Terraform](terraform/README.md), region `europe-north1`:
+Each choice is an Architecture Decision Record in [`docs/adr`](docs/adr):
 
-- **`terraform/bootstrap`:** remote state bucket, keyless GitHub Actions access through Workload Identity Federation, a read-only CI identity, a deploy identity only `deploy.yml` on `main` can use, and a €10/month billing budget with alerts.
-- **`terraform/envs/dev`:** raw-zone bucket, BigQuery datasets per dbt layer, Pub/Sub, Secret Manager, Artifact Registry, the Cloud Run jobs, `serving-sync` and the API, the daily workflow and its schedule, and MongoDB Atlas.
-- **CI:** every pull request that touches `terraform/` is validated and planned against dev; applies are run by a person ([ADR-0006](docs/adr/0006-terraform-layout-and-ci.md)). Every merge to `main` that changes code builds the images and rolls them out (`make deploy-dev` does the same by hand).
+| ADR | Decision |
+|---|---|
+| [0001](docs/adr/0001-serving-store-mongodb-atlas.md) | MongoDB Atlas, not Firestore, as the serving store: text search and filtered lists are native, and it runs the same locally |
+| [0002](docs/adr/0002-entity-resolution.md) | Ids first, then a scored fuzzy match; stable `katalogi_id`s |
+| [0003](docs/adr/0003-batch-and-event-hybrid.md) | A nightly batch for correctness, Pub/Sub events for freshness in between |
+| [0004](docs/adr/0004-bigquery-vector-search.md) | Vector search in BigQuery, not a vector database: the embeddings already live there and nothing runs when idle |
+| [0005](docs/adr/0005-people-from-tmdb-credits.md) | Directors and cast from TMDB credits, not IMDb's large people files |
+| [0006](docs/adr/0006-terraform-layout-and-ci.md) | Terraform bootstrap and env roots; CI plans, a person applies |
+| [0007](docs/adr/0007-orchestration-with-workflows.md) | Cloud Workflows to run the jobs in order, not Composer/Airflow |
+| [0008](docs/adr/0008-mongodb-atlas-access.md) | Atlas credentials that never touch Terraform state |
+| [0009](docs/adr/0009-api-on-cloud-run.md) | A public Cloud Run URL protected by an API key |
+| [0010](docs/adr/0010-ai-features-on-a-free-account.md) | AI on a free-trial account: embeddings yes, Gemini text no, so Cloud Translation for Finnish overviews |
+| [0011](docs/adr/0011-limits-alerts-and-the-kill-switch.md) | Per-caller limits, alerts on Google's own metrics, and a budget kill switch |
 
-No service-account keys exist anywhere.
+The on-prem to cloud migration, and how parity was proven, is in [docs/MIGRATION.md](docs/MIGRATION.md).
+
+## Costs
+
+Everything runs inside free tiers at this scope, and the budget reports €0.00 billed for December so far:
+
+| Service | Use | Cost |
+|---|---|---|
+| Cloud Run | jobs run a few minutes a night; the services scale to zero | free tier |
+| BigQuery | loads are free; queries are capped at 30 GiB a day, inside the free 1 TiB a month | free tier |
+| Vertex AI embeddings | $0.035 to embed every title once; nightly, only changed titles | cents a month |
+| Cloud Translation | at most 400,000 characters a month, below the free 500,000 | $0 |
+| MongoDB Atlas M0 | 512 MB shared cluster | free |
+| Artifact Registry | about 1.3 GB of images, over the free 0.5 GB | cents a month |
+| Workflows, Scheduler, Pub/Sub, Monitoring | one run a night, a few messages | free tier |
+
+- **Guardrails:** a €10/month budget emails at 50%, 90% and 100%. At 100%, `budget-guard` makes the public API private.
+- **Per-request caps:** every semantic search is capped at 100 MiB billed.
+- Details: [terraform/README.md](terraform/README.md#cost).
+
+## Limitations
+
+- **Small scope on purpose:** 3,000 titles, not the brief's 50–100k, to stay inside Atlas M0's 512 MB and BigQuery's free tier. The limit is one setting (`INGEST_LIMIT`). At full scope, vector search would need BigQuery's vector index (ADR-0004).
+- **The fuzzy matcher is barely used** on this data: every title links by id. It has unit tests, and a stress test that matches every title as if it had no id link, in Python and in SQL, scored against the id links ([MIGRATION.md](docs/MIGRATION.md)).
+- **Finnish overviews are translated, not written:** the free-trial billing account can't call Gemini text models (ADR-0010).
+- **Only a dev environment.** A `prod` root would reuse the same modules.
+- **Atlas is reached over the internet** with TLS and a generated password. Private networking needs a paid cluster (ADR-0008).
+- **The request limits are per instance**, so a caller spread over all 3 instances gets up to 3× the limit. The budget kill switch reacts in hours, not seconds.
+- **Alerts aren't emailed yet:** they open console incidents and Pub/Sub messages. Adding an address to `alert_emails` turns email on.
+- **Unattended daily runs started on 2026-12-17**, so there isn't a long run history yet.
+
+## Run it locally
+
+The Phase 1 "on-prem" stack: MariaDB for raw data, MongoDB for golden records, the same API.
+
+Requires Docker and `make`, plus a free [TMDB API Read Access Token](https://www.themoviedb.org/settings/api).
+
+```bash
+cp .env.example .env    # set the passwords, API_KEY and TMDB_READ_ACCESS_TOKEN
+make up                 # build and start MariaDB, MongoDB and the API
+make ingest             # run the pipeline once (a few minutes for 3,000 titles)
+
+KEY=$(grep '^API_KEY=' .env | cut -d= -f2)
+curl -s -H "X-API-Key: $KEY" http://127.0.0.1:8000/titles/by-external/imdb/tt0111161
+```
+
+- Interactive docs: http://127.0.0.1:8000/docs.
+- Similar titles and semantic search need BigQuery, so locally they return empty and 503.
+- `make down` stops everything. The data stays in Docker volumes.
+
+## Deploy it
+
+Everything on GCP and in Atlas is built by [Terraform](terraform/README.md), in region `europe-north1`:
+
+- **`terraform/bootstrap`**, applied once per project:
+  - the remote state bucket;
+  - keyless GitHub Actions access through Workload Identity Federation;
+  - a read-only CI identity, and a deploy identity only `deploy.yml` on `main` can use;
+  - the budget and its notification topic.
+- **`terraform/envs/dev`:** everything else, which can be destroyed and rebuilt freely:
+  - storage: the raw bucket and BigQuery datasets;
+  - messaging: Pub/Sub;
+  - Secret Manager and Artifact Registry;
+  - one service account per workload;
+  - compute: the Cloud Run jobs and services, the workflow and its schedule;
+  - the AI pieces, the alerts, and the Atlas cluster.
+
+```bash
+make plan-dev && make apply-dev   # review the saved plan, then apply exactly it
+make deploy-dev                   # build and roll out the images (CI does this on every merge)
+make pipeline-dev                 # run the nightly pipeline now
+make test-dev                     # the API tests, against the deployed API
+```
+
+- **Pull requests:** CI lints and tests every one, and plans any Terraform change.
+- **Merges to `main`:** each one deploys and then tests the live API.
+- **Applies are run by a person** after reading the plan ([ADR-0006](docs/adr/0006-terraform-layout-and-ci.md)).
+- **No service-account keys exist anywhere.**
+- **First-time setup** is in [terraform/README.md](terraform/README.md#first-time-setup-once-per-gcp-project).
 
 ## Development
 
@@ -168,9 +256,17 @@ make install            # Python 3.12 deps and pre-commit hooks
 make lint test          # ruff, mypy (strict), unit tests: no network, no databases
 make test-integration   # round-trips against the local databases (after `make up`)
 uv run katalogi --help  # run single pipeline steps from your machine
+make                    # list every target
 ```
 
-Run `make` on its own to list every target.
+```
+src/katalogi/   sources/ ingest/ matching/ serving/ api/ ai/   the Python package
+dbt/            staging → intermediate (matching) → marts, with tests
+terraform/      bootstrap/, envs/dev/, modules/
+migration/      the one-off MariaDB → GCS → BigQuery move
+tests/          unit/, integration/, dev/ (against the deployed API)
+docs/           adr/, MIGRATION.md
+```
 
 ## Data sources and attribution
 

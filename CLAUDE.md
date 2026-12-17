@@ -260,9 +260,16 @@ Requirements: p95 < 200 ms for ID lookups, typed response schemas, consistent er
 
 ---
 
-## 11. CV bullets (draft, finalize with real numbers)
+## 11. CV bullets (final, measured on dev 2026-12-17)
 
-- Built **Katalogi**, a GCP data platform that unifies ~**N**k movie/series records from TMDB, IMDb and Wikidata into golden records using ID-based and fuzzy entity resolution (**X%** match rate).
-- Provisioned all infrastructure in **Terraform** (Cloud Run, Pub/Sub, BigQuery, GCS, Secret Manager, monitoring), with GitHub Actions CI/CD via Workload Identity Federation.
-- Migrated the platform from a Docker/**MariaDB** on-prem prototype to **BigQuery** + **MongoDB Atlas**, with reconciliation checks to prove data parity.
-- Served data through a **FastAPI** service (p95 **< N ms**), and added semantic search and recommendations using Vertex AI embeddings and BigQuery vector search.
+- Built **Katalogi**, a GCP data platform that unifies movie and series metadata from TMDB, IMDb and Wikidata into one golden record per title. Entity resolution matches on ids, with a scored fuzzy fallback: **99.9%** of the 3,000 in-scope titles matched, with the scope a config value.
+- Provisioned all infrastructure in **Terraform**: Cloud Run jobs and services, Workflows, Pub/Sub, BigQuery, GCS, Secret Manager, Cloud Monitoring and MongoDB Atlas.
+  - CI/CD in GitHub Actions through **Workload Identity Federation**, with no service-account keys.
+  - One least-privilege identity per workload.
+- Migrated the platform from a Docker/**MariaDB** on-prem prototype to **BigQuery** (dbt) and **MongoDB Atlas**. Per-partition row counts and checksums proved data parity.
+- Served the records through a **FastAPI** service on Cloud Run: **p95 46 ms** for id lookups, against a 200 ms target. Added semantic search and similar-title recommendations using **Vertex AI embeddings** and BigQuery `VECTOR_SEARCH`.
+- Hardened it for unattended daily runs, at **€0 a month**:
+  - dbt tests on keys, relationships, source freshness and match rate;
+  - Cloud Monitoring alerts;
+  - idempotent re-runs, proven by a failure drill;
+  - per-caller rate limits, and a billing-budget kill switch.
