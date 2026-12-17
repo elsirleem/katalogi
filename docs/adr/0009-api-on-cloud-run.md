@@ -49,4 +49,12 @@ Who may call the service:
   | The app (`Server-Timing`) | 38 ms | 43 ms | 46 ms |
 
   - The app's time is mostly the round trip to Atlas in Belgium (ADR-0008).
+- **The first request after idle takes about 5 s** (measured 2026-12-17, after 16 idle
+  minutes):
+  - 3.7 s for Cloud Run to start the container and Python. The API imports none of the
+    pipeline's heavy libraries, so this is mostly the platform.
+  - 0.9 s to connect to Atlas and check the indexes.
+
+  Keeping one instance warm (`min_instances = 1`) would remove it, but at roughly $10 a month
+  that's the whole budget. Before a demo, open `/health` a minute ahead instead.
 - **Going private later is small:** remove `allUsers` and grant `roles/run.invoker` to the callers. The app doesn't change.

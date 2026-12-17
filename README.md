@@ -81,6 +81,7 @@ make bench-dev   # id-lookup latency, client and app side
 
 - **Public URL, private key.** Anyone can reach the URL, but every data endpoint needs the key, which Terraform generates into Secret Manager. Share it privately; don't publish it. Why public, and what that costs: [ADR-0009](docs/adr/0009-api-on-cloud-run.md).
 - **Latency:** p95 is 46 ms in Cloud Run and 89 ms seen from Amsterdam, against a 200 ms target. Most of it is the round trip to Atlas.
+- **Cold start:** after a while idle, the first request takes about 5 s while an instance starts. Before showing it to someone, open `/health` a minute ahead.
 
 ## Cloud infrastructure
 
