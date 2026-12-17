@@ -6,7 +6,7 @@ from datetime import datetime
 from itertools import batched
 from typing import Any, Literal, Protocol, Self
 
-from pymongo import ASCENDING, DESCENDING, TEXT, MongoClient, ReplaceOne
+from pymongo import ASCENDING, DESCENDING, TEXT, IndexModel, MongoClient, ReplaceOne
 from pymongo.collection import Collection
 
 from katalogi.config import Settings
@@ -26,6 +26,30 @@ VOTES = "ratings.imdb.votes"
 # page boundary is one exact position (keyset pagination: no skipped or repeated titles).
 LIST_ORDER = [(VOTES, DESCENDING), ("_id", ASCENDING)]
 SUMMARY_PROJECTION: Document = {"_id": 0} | dict.fromkeys(TitleSummary.model_fields, 1)
+
+
+INDEXES = [
+    # Lookups, and one record per IMDb id and per TMDB id.
+    IndexModel(
+        [("ids.imdb", ASCENDING)],
+        unique=True,
+        partialFilterExpression={"ids.imdb": {"$type": "string"}},
+    ),
+    IndexModel(
+        [("type", ASCENDING), ("ids.tmdb", ASCENDING)],
+        unique=True,
+        partialFilterExpression={"ids.tmdb": {"$type": "int"}},
+    ),
+    IndexModel([("ids.wikidata", ASCENDING)]),
+    # For GET /titles and /availability: the list order, `q`, and the provider filter.
+    IndexModel(LIST_ORDER, name="list_order"),
+    IndexModel(
+        [("title.original", TEXT), ("title.en", TEXT), ("title.fi", TEXT)],
+        name="title_text",
+        default_language="none",  # titles mix languages: no stemming or stop words
+    ),
+    IndexModel([("availability_fi.provider", ASCENDING)]),
+]
 
 
 @dataclass(frozen=True)
@@ -145,25 +169,8 @@ class MongoTitleRepository:
         return cls(client, settings.mongo_database)
 
     def ensure_indexes(self) -> None:
-        self._titles.create_index(
-            [("ids.imdb", ASCENDING)],
-            unique=True,
-            partialFilterExpression={"ids.imdb": {"$type": "string"}},
-        )
-        self._titles.create_index(
-            [("type", ASCENDING), ("ids.tmdb", ASCENDING)],
-            unique=True,
-            partialFilterExpression={"ids.tmdb": {"$type": "int"}},
-        )
-        self._titles.create_index([("ids.wikidata", ASCENDING)])
-        # For GET /titles and /availability: the list order, `q`, and the provider filter.
-        self._titles.create_index(LIST_ORDER, name="list_order")
-        self._titles.create_index(
-            [("title.original", TEXT), ("title.en", TEXT), ("title.fi", TEXT)],
-            name="title_text",
-            default_language="none",  # titles mix languages: no stemming or stop words
-        )
-        self._titles.create_index([("availability_fi.provider", ASCENDING)])
+        """Create any missing index, in one round trip: a no-op when they all exist."""
+        self._titles.create_indexes(INDEXES)
 
     def upsert_many(self, titles: Iterable[GoldenTitle], batch_size: int = 1000) -> int:
         """Insert or replace by katalogi_id, so re-publishing the same build changes nothing."""
