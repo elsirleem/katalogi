@@ -29,6 +29,12 @@ variable "thresholds" {
   default     = [0.5, 0.9, 1.0]
 }
 
+variable "pubsub_topic" {
+  description = "Topic (projects/<p>/topics/<name>) that also gets the budget's status, for automated responses. Whoever applies needs pubsub.topics.setIamPolicy on it: Cloud Billing grants itself publish rights. Null: emails only."
+  type        = string
+  default     = null
+}
+
 variable "alert_on_forecast" {
   description = "Also alert when the month's forecast spend is set to exceed the budget."
   type        = bool
