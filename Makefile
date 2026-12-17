@@ -81,8 +81,7 @@ bench-dev: ## Time id lookups on the dev API, client and app side (target: p95 <
 	@$(DEV_API_ENV) uv run katalogi bench
 
 alerts-dev: ## Alerts opened or closed in the last week (from the alerts topic), newest first
-	@gcloud pubsub subscriptions pull alerts-log --project=$(DEV_PROJECT) --limit=50 --format=json \
-		| uv run python -I -c 'import base64, json, sys; rows = [json.loads(base64.b64decode(m["message"]["data"]))["incident"] for m in json.load(sys.stdin)]; [print(i.get("started_at"), i.get("state"), "|", i.get("policy_name"), "|", i.get("summary", "")[:120]) for i in sorted(rows, key=lambda i: -int(i.get("started_at") or 0))]'
+	@uv run python -I scripts/alerts.py $(DEV_PROJECT)
 
 ai-costs-dev: ## The AI cost lines of every run in the last day: translations, then embeddings
 	@gcloud logging read 'jsonPayload.event="ai_cost"' --project=$(DEV_PROJECT) --freshness=1d \
