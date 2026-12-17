@@ -109,11 +109,17 @@ run_job:
                 - args: ${job_args}
           connector_params:
             timeout: 14400 # a full TMDB refresh can take hours; daily runs take minutes
-        result: execution
+        result: operation
+    # The connector raises on a failed execution, not a cancelled one: check it succeeded.
+    # The result is the finished operation; its response is the job's Execution.
     - check_succeeded:
+        assign:
+          - execution: ${default(map.get(operation, "response"), {})}
+          - execution_name: ${default(map.get(execution, "name"), operation.name)}
+    - fail_unless_succeeded:
         switch:
           - condition: ${default(map.get(execution, "succeededCount"), 0) < 1}
-            raise: '${"job " + job + " did not succeed (cancelled?): " + execution.name}'
+            raise: '${"job " + job + " did not succeed (cancelled?): " + execution_name}'
     - log_finished:
         call: sys.log
         args:
@@ -121,4 +127,4 @@ run_job:
           json:
             event: job_finished
             job: ${job}
-            execution: ${execution.name}
+            execution: ${execution_name}
