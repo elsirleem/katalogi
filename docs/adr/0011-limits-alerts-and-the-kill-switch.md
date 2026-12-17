@@ -88,7 +88,7 @@ Phase 6's checks found two ways a broken or ordinary run left Atlas wrong:
 1. **Broken run:** the day's pipeline was run with an impossible match-rate threshold (`"dbt_vars": {"min_match_rate": 1.01}`).
    - Ingest and the freshness check passed.
    - dbt's `assert_min_match_rate` failed, so `transform` failed (both attempts) and the workflow failed. `publish` never ran, so Atlas kept serving the previous build.
-2. **Alerts:** "A Cloud Run job failed" opened 4 minutes after the job failed, and "The daily pipeline failed" was open too. Both appeared in `make alerts-dev`.
+2. **Alerts:** "A Cloud Run job failed" opened 4 minutes after the job failed, and "The daily pipeline failed" was open too. Both appeared in `make alerts-dev`. Both closed on their own about 12 minutes after the re-run below succeeded, once the 15-minute window held no failures.
 3. **Plain re-run** of the same date, with nothing cleaned up first: it succeeded in 6 minutes.
    - `publish` wrote 2,998 records, all with their similar titles, and removed the title that had dropped out of the build.
    - Every BigQuery table had exactly the row counts it had before the drill, and no duplicate keys. That was after three extra runs of the same date: the raw tables, `golden_titles`, `match_rejects`, `title_embeddings`, `title_similar` and `ai.fi_overviews`.
