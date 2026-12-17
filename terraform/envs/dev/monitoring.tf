@@ -1,7 +1,53 @@
 # Phase 6: alerts (ADR-0011). Each opens an incident in Cloud Monitoring (Monitoring >
-# Alerting) and emails var.alert_emails, if any. Conditions are PromQL over Google's own
-# metrics, so nothing in the app has to report them. Every policy says what to do in its
-# documentation, which the incident shows.
+# Alerting), is published to the alerts topic, and emails var.alert_emails, if any.
+# Conditions are PromQL over Google's own metrics, so nothing in the app has to report them.
+# Every policy says what to do in its documentation, which the incident shows.
+
+data "google_project" "this" {
+  project_id = var.project_id
+}
+
+# Every alert, opened or closed, as a message kept for a week: `make alerts-dev` lists them,
+# and anything (chat, a pager) can subscribe later.
+resource "google_pubsub_topic" "alerts" {
+  project                    = var.project_id
+  name                       = "alerts"
+  labels                     = local.labels
+  message_retention_duration = "604800s"
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_pubsub_subscription" "alerts_log" {
+  project                    = var.project_id
+  name                       = "alerts-log"
+  topic                      = google_pubsub_topic.alerts.id
+  labels                     = local.labels
+  message_retention_duration = "604800s"
+  retain_acked_messages      = true # a log: reading it doesn't use it up
+
+  expiration_policy {
+    ttl = ""
+  }
+}
+
+resource "google_monitoring_notification_channel" "pubsub" {
+  project      = var.project_id
+  display_name = "Katalogi alerts topic"
+  type         = "pubsub"
+  labels       = { topic = google_pubsub_topic.alerts.id }
+}
+
+# Monitoring creates its notification identity with the first Pub/Sub channel, so the grant
+# comes after the channel.
+resource "google_pubsub_topic_iam_member" "monitoring_publishes_alerts" {
+  project = var.project_id
+  topic   = google_pubsub_topic.alerts.name
+  role    = "roles/pubsub.publisher"
+  member  = "serviceAccount:service-${data.google_project.this.number}@gcp-sa-monitoring-notification.iam.gserviceaccount.com"
+
+  depends_on = [google_monitoring_notification_channel.pubsub]
+}
 
 resource "google_monitoring_notification_channel" "email" {
   for_each = toset(var.alert_emails)
@@ -13,7 +59,10 @@ resource "google_monitoring_notification_channel" "email" {
 }
 
 locals {
-  alert_channels = [for channel in google_monitoring_notification_channel.email : channel.id]
+  alert_channels = concat(
+    [google_monitoring_notification_channel.pubsub.id],
+    [for channel in google_monitoring_notification_channel.email : channel.id],
+  )
 
   # Cloud Run services whose 5xx rate is watched.
   watched_services = "api|serving-sync|budget-guard"
