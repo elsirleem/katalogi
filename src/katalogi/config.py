@@ -66,6 +66,10 @@ class Settings(BaseSettings):
     # A semantic search query that would bill more than this fails instead (~20 MB today).
     semantic_search_max_bytes_billed: int = Field(default=100 * 2**20, gt=0)
 
+    # --- Public API limits, per caller and instance (ADR-0011); 0 turns one off ---
+    rate_limit_per_minute: int = Field(default=60, ge=0)
+    semantic_search_per_minute: int = Field(default=10, ge=0)
+
     # --- Entity resolution ---
     match_min_confidence: float = Field(default=0.85, ge=0, le=1)
 
