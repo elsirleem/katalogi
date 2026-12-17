@@ -15,6 +15,7 @@ locals {
     "pipeline"         = "Daily workflow: runs the jobs in order"
     "pipeline-trigger" = "Cloud Scheduler: starts the daily workflow"
     "pubsub-push"      = "Pub/Sub: pushes events to serving-sync"
+    "api"              = "API: serves golden records over HTTPS"
   }
   sa = { for name, sa in google_service_account.workload : name => sa.member }
 
@@ -75,7 +76,7 @@ data "google_service_account" "ci_deploy" {
 }
 
 resource "google_service_account_iam_member" "deployer_acts_as" {
-  for_each = toset(["ingest-imdb", "ingest-wikidata", "ingest-tmdb", "transform", "publish", "serving-sync"])
+  for_each = toset(["ingest-imdb", "ingest-wikidata", "ingest-tmdb", "transform", "publish", "serving-sync", "api"])
 
   service_account_id = google_service_account.workload[each.value].name
   role               = "roles/iam.serviceAccountUser"
