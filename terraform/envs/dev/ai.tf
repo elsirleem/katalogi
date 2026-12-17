@@ -23,7 +23,7 @@ resource "google_project_iam_member" "connection_calls_vertex_ai" {
 }
 
 resource "google_bigquery_connection_iam_member" "users" {
-  for_each = toset(["transform"])
+  for_each = toset(["transform", "katalogi-api"]) # dbt embeds titles; the API embeds queries
 
   project       = var.project_id
   location      = var.region

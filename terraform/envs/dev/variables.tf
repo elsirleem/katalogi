@@ -73,3 +73,9 @@ variable "bigquery_daily_query_mib_per_user" {
   type        = number
   default     = 10240
 }
+
+variable "ai_overviews_per_run" {
+  description = "Most Finnish overviews the ai-overviews job translates per run (the brief's per-run cap on AI calls)."
+  type        = number
+  default     = 50
+}

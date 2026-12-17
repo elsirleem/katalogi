@@ -27,7 +27,8 @@ module "api" {
   max_instances         = var.api_max_instances # caps the bill if someone floods the URL
   labels                = local.labels
 
-  env        = { LOG_FORMAT = "json" }
+  # GCP_* for semantic search (BigQuery); the daily query quota caps it (ai.tf).
+  env        = { LOG_FORMAT = "json", GCP_PROJECT_ID = var.project_id, GCP_LOCATION = var.region }
   secret_env = { MONGO_URI = "mongo-uri", API_KEY = "api-key" }
 
   iam = {

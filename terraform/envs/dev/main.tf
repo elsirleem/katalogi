@@ -90,6 +90,12 @@ module "bigquery" {
       }
     },
     {
+      # Written by the ai-overviews job, read by dbt (golden_titles) (ADR-0010).
+      "ai.fi_overviews" = {
+        description     = "Finnish overviews machine-translated from English, one row per translation."
+        schema          = file("${path.module}/schemas/ai/fi_overviews.json")
+        partition_field = "created_at"
+      }
       # Every title-changed event lands here, unchanged, via a BigQuery subscription.
       "raw.title_change_events" = {
         description     = "Pub/Sub title-changed messages, one row per message."
