@@ -100,7 +100,13 @@ def publish(settings: Settings, run_date: date) -> None:
     similar = similar_titles_table(settings.gcp_project_id, settings.bigquery_marts_dataset)
     try:
         with MongoTitleRepository.from_settings(settings) as repository:
-            publish_job.run(client, table, repository, similar_table=similar)
+            publish_job.run(
+                client,
+                table,
+                repository,
+                similar_table=similar,
+                max_removed_fraction=settings.publish_max_removed_fraction,
+            )
     finally:
         client.close()  # type: ignore[no-untyped-call]
 
