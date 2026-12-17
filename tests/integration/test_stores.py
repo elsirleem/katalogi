@@ -19,7 +19,13 @@ from katalogi.models import (
     Ratings,
     TitleNames,
 )
-from katalogi.serving.mongo import Document, MongoTitleRepository, Position, TitleFilter
+from katalogi.serving.mongo import (
+    Document,
+    MongoTitleRepository,
+    Neighbour,
+    Position,
+    TitleFilter,
+)
 from katalogi.sources.tmdb import TmdbRef
 from katalogi.storage.mariadb import MariaDbStore
 from tests.unit.api.test_api import SHAWSHANK
@@ -277,3 +283,23 @@ def test_indexes_are_created_once_in_one_call(repository: MongoTitleRepository) 
         "list_order",
         "title_text",
     } <= names
+
+
+def test_neighbours_are_stored_and_survive_a_tmdb_update(catalogue: MongoTitleRepository) -> None:
+    near = [Neighbour("kt_0000000000000003", 0.92), Neighbour("kt_0000000000000001", 0.8)]
+
+    assert (
+        catalogue.set_similar([("kt_0000000000000002", near), ("kt_00000000000000ff", near)]) == 1
+    )
+    assert catalogue.similar("kt_0000000000000002") == near
+    assert catalogue.similar("kt_0000000000000005") == []  # no neighbours yet
+    assert catalogue.similar("kt_00000000000000ff") is None  # no such title
+
+    # serving-sync's partial updates leave the neighbours alone.
+    catalogue.apply_tmdb_update("movie", 2, datetime(2027, 1, 1, tzinfo=UTC), {"title.en": "X"})
+    assert catalogue.similar("kt_0000000000000002") == near
+
+
+def test_summaries_keep_the_order_asked_for(catalogue: MongoTitleRepository) -> None:
+    summaries = catalogue.summaries(["kt_0000000000000005", "kt_00000000000000ff", *kt(1)])
+    assert [t.katalogi_id for t in summaries] == [*kt(5), *kt(1)]
