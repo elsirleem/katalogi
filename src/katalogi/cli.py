@@ -1,6 +1,7 @@
 """Command line: ``katalogi run`` for the whole pipeline, or one step by name."""
 
 import argparse
+import os
 import time
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
@@ -36,6 +37,12 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     migrate.add_argument(
         "--date", type=date.fromisoformat, default=None, help="only this partition (default: all)"
     )
+    bench = commands.add_parser(
+        "bench",
+        help="time the API's id lookups (key from KATALOGI_API_KEY); exit 1 if p95 >= 200 ms",
+    )
+    bench.add_argument("--url", default=os.environ.get("KATALOGI_API_URL"), help="API base URL")
+    bench.add_argument("--requests", type=int, default=300, help="lookups to time")
     return parser.parse_args(argv)
 
 
@@ -43,6 +50,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_format)
+    if args.command == "bench":
+        from katalogi import bench
+
+        api_key = os.environ.get("KATALOGI_API_KEY", "")
+        if not (args.url and api_key):
+            log.error("bench_needs_url_and_key", hint="set KATALOGI_API_URL and KATALOGI_API_KEY")
+            return 2
+        return bench.main(args.url, api_key, args.requests)
     if args.command == "migrate":
         from katalogi.migration import commands as migration  # needs the GCP clients
 
