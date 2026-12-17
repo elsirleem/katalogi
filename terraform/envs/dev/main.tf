@@ -147,12 +147,12 @@ module "secrets" {
     }
     "mongo-uri" = {
       description = "MongoDB Atlas connection string"
-      accessors   = [local.sa["publish"], local.sa["serving-sync"], local.sa["api"]]
+      accessors   = [local.sa["publish"], local.sa["serving-sync"], local.sa["katalogi-api"]]
     }
     "api-key" = {
       description = "Key clients send in the X-API-Key header"
       # The deploy workflow reads it too, to test the API it has just deployed.
-      accessors = [local.sa["api"], data.google_service_account.ci_deploy.member]
+      accessors = [local.sa["katalogi-api"], data.google_service_account.ci_deploy.member]
     }
   }
 
