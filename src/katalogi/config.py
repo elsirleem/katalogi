@@ -70,6 +70,12 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = Field(default=60, ge=0)
     semantic_search_per_minute: int = Field(default=10, ge=0)
 
+    # --- budget-guard (ADR-0011) ---
+    # The Cloud Run service it makes private: projects/<p>/locations/<r>/services/<name>.
+    budget_guard_service: str = ""
+    # The share of the budget that trips it: 1.0 = when the month's cost reaches the budget.
+    budget_guard_at: float = Field(default=1.0, gt=0)
+
     # --- Entity resolution ---
     match_min_confidence: float = Field(default=0.85, ge=0, le=1)
 
