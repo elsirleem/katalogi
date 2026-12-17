@@ -2,7 +2,7 @@
 
 Unified movie and series metadata platform. Katalogi ingests TMDB, IMDb and Wikidata, matches the same title across all three into one golden record, and serves it through a REST API. It starts as a local Docker stack and is then migrated to GCP with Terraform.
 
-> **Status:** Phases 0–3 done; next is Phase 4 (the API on Cloud Run). The local platform from Phase 1 runs as before, and the same pipeline runs on GCP every day at 03:00 Helsinki time ([docs/MIGRATION.md](docs/MIGRATION.md)). The full brief and build phases are in [CLAUDE.md](CLAUDE.md).
+> **Status:** Phases 0–4 done; next is Phase 5 (AI features). The local platform from Phase 1 runs as before, the same pipeline runs on GCP every day at 03:00 Helsinki time ([docs/MIGRATION.md](docs/MIGRATION.md)), and the API is on Cloud Run. The full brief and build phases are in [CLAUDE.md](CLAUDE.md).
 
 ## How it works (Phase 1)
 
@@ -42,6 +42,11 @@ curl -s -H "X-API-Key: $KEY" http://127.0.0.1:8000/titles/by-external/imdb/tt011
 | `GET /health` | Liveness and MongoDB check (no key needed) |
 | `GET /titles/{katalogi_id}` | Full golden record |
 | `GET /titles/by-external/{source}/{id}` | Lookup by `imdb`, `wikidata`, `tmdb_movie` or `tmdb_tv` id |
+| `GET /titles?q=&type=&year_from=&year_to=&genre=&limit=&cursor=` | Titles matching every filter given, most IMDb votes first. `q` matches words in the original, English or Finnish title, ignoring case and accents |
+| `GET /availability?region=FI&provider=&type=&limit=&cursor=` | Titles on a Finnish provider (`type`: `flatrate`, `rent` or `buy`) |
+| `GET /availability/providers` | Provider names, with how many titles each has |
+
+Lists return summaries and a `next_cursor`: pass it back as `cursor` for the next page, until it's `null`.
 
 `make down` stops everything; data stays in Docker volumes.
 
@@ -62,12 +67,27 @@ Cloud Scheduler 03:00 ─▶ Workflows "daily-pipeline", one Cloud Run job after
 - **Batch + events:** `publish` copies the day's golden records to Atlas; between builds, `serving-sync` applies TMDB changes from the events, newest wins ([ADR-0003](docs/adr/0003-batch-and-event-hybrid.md)).
 - **One identity per workload**, each with roles on the resources it touches; secrets from Secret Manager, read at start.
 
+## The API on Cloud Run (Phase 4)
+
+The same image serves the API from Cloud Run, scaling to zero when idle. Every merge to `main` deploys it and then runs [`tests/dev`](tests/dev/test_api.py) against it with the real data.
+
+```bash
+URL=$(terraform -chdir=terraform/envs/dev output -raw api_url)
+KEY=$(gcloud secrets versions access latest --secret=api-key --project=katalogi-dev)
+curl -s -H "X-API-Key: $KEY" "$URL/titles?q=shawshank&limit=1"
+make test-dev    # the deployed API's tests, from your machine
+make bench-dev   # id-lookup latency, client and app side
+```
+
+- **Public URL, private key.** Anyone can reach the URL, but every data endpoint needs the key, which Terraform generates into Secret Manager. Share it privately; don't publish it. Why public, and what that costs: [ADR-0009](docs/adr/0009-api-on-cloud-run.md).
+- **Latency:** p95 is 46 ms in Cloud Run and 89 ms seen from Amsterdam, against a 200 ms target. Most of it is the round trip to Atlas.
+
 ## Cloud infrastructure
 
 All GCP infrastructure, and the Atlas cluster, is in [Terraform](terraform/README.md), region `europe-north1`:
 
 - **`terraform/bootstrap`:** remote state bucket, keyless GitHub Actions access through Workload Identity Federation, a read-only CI identity, a deploy identity only `deploy.yml` on `main` can use, and a €10/month billing budget with alerts.
-- **`terraform/envs/dev`:** raw-zone bucket, BigQuery datasets per dbt layer, Pub/Sub, Secret Manager, Artifact Registry, the Cloud Run jobs and service, the daily workflow and its schedule, and MongoDB Atlas.
+- **`terraform/envs/dev`:** raw-zone bucket, BigQuery datasets per dbt layer, Pub/Sub, Secret Manager, Artifact Registry, the Cloud Run jobs, `serving-sync` and the API, the daily workflow and its schedule, and MongoDB Atlas.
 - **CI:** every pull request that touches `terraform/` is validated and planned against dev; applies are run by a person ([ADR-0006](docs/adr/0006-terraform-layout-and-ci.md)). Every merge to `main` that changes code builds the images and rolls them out (`make deploy-dev` does the same by hand).
 
 No service-account keys exist anywhere.
