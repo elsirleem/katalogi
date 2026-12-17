@@ -10,6 +10,7 @@ from pymongo.errors import PyMongoError
 from katalogi import __version__
 from katalogi.api.deps import request_context, require_api_key
 from katalogi.api.errors import install_error_handlers
+from katalogi.api.health import MongoCheck
 from katalogi.api.routes import availability_router, health_router, titles_router
 from katalogi.config import Settings, get_settings
 from katalogi.log import configure_logging
@@ -56,6 +57,7 @@ def create_app(
         title="Katalogi API", version=__version__, description=DESCRIPTION, lifespan=lifespan
     )
     app.state.settings = settings
+    app.state.mongo_check = MongoCheck()
     app.middleware("http")(request_context)
     install_error_handlers(app)
     app.include_router(health_router)
