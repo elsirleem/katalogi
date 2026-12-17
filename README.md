@@ -64,6 +64,16 @@ flowchart LR
 - **Serving:** the API reads Atlas for lookups and lists, and asks BigQuery only for semantic search.
 - **Around it:** Secret Manager for credentials, Cloud Monitoring alerts, a billing budget that can switch the public API off, and GitHub Actions with keyless deploys.
 
+## Tech stack
+
+| Layer | Tools |
+|---|---|
+| Ingestion | Python 3.12, httpx, Polars; Cloud Run jobs orchestrated by Cloud Workflows |
+| Storage and transformation | Google Cloud Storage, BigQuery, dbt |
+| Serving | MongoDB Atlas, FastAPI on Cloud Run, Pub/Sub |
+| AI | Vertex AI embeddings, BigQuery vector search |
+| Infrastructure and CI/CD | Terraform, GitHub Actions, Cloud Monitoring |
+
 ## Try the API
 
 The API is public but needs a key, which is shared privately. Interactive docs are at `/docs` on the API's URL.
