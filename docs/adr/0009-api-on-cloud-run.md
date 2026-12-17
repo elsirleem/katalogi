@@ -24,7 +24,7 @@ Who may call the service:
 
 ## Decision
 
-1. **Public, with the key checked in the app.** `allUsers` may invoke `api`, and every data endpoint needs `X-API-Key`. The project owner wants a URL they can show to recruiters and managers. The key keeps the data from being republished openly.
+1. **Public, with the key checked in the app.** `allUsers` may invoke `api`, and every data endpoint needs `X-API-Key`. The project owner wants a URL they can share with people outside the project. The key keeps the data from being republished openly.
 2. **Terraform generates the key** (an ephemeral 48-character `random_password`) and writes it write-only to Secret Manager. It's in neither the plan nor the state, the same pattern as the Atlas password. Raising `api_key_version` rotates it.
    - **Who can read it:** only the API's service account (`katalogi-api`) and `ci-deploy`, which uses it to test each deploy.
    - **Where it never goes:** the README, demos, or logs. CI masks it.

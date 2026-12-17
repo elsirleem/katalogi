@@ -1,6 +1,6 @@
 """Merge a matched IMDb + TMDB (+ Wikidata) title into one golden record.
 
-Field precedence follows the brief (CLAUDE.md section 6).
+Field precedence follows ADR-0002.
 """
 
 import hashlib

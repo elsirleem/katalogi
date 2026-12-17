@@ -43,3 +43,6 @@ dbt/.user.yml
 # Terraform plans and module lock files (modules are validated, not deployed)
 *.tfplan
 terraform/modules/**/.terraform.lock.hcl
+
+# The project brief and agent instructions: local only
+CLAUDE.md

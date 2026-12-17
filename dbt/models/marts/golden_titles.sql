@@ -1,8 +1,8 @@
 {{ config(cluster_by=['katalogi_id']) }}
 
 -- One golden record per matched title, shaped exactly like katalogi.models.GoldenTitle
--- (the publish job validates each row into it). Field precedence follows the brief
--- (CLAUDE.md section 6), as in katalogi.matching.golden.build_golden.
+-- (the publish job validates each row into it). Field precedence follows
+-- ADR-0002, as in katalogi.matching.golden.build_golden.
 
 with
 

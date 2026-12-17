@@ -12,7 +12,7 @@ Phase 6 asks for:
 - idempotent jobs: re-running a date makes no duplicates;
 - done when a deliberately broken run fires an alert, and a re-run fixes the data without manual cleanup.
 
-On top of that, the API is public (ADR-0009). Its owner wants to show it to recruiters, but doesn't want strangers to run up the bill or use the shared Atlas capacity. Until now, anyone with the key could send unlimited requests, and the €10 budget only sent emails.
+On top of that, the API is public (ADR-0009). Its owner wants to share it, but doesn't want strangers to run up the bill or use the shared Atlas capacity. Until now, anyone with the key could send unlimited requests, and the €10 budget only sent emails.
 
 Much of the list was already there: JSON logs since Phase 1, and dbt tests on keys, relationships and the match rate since Phase 3.
 

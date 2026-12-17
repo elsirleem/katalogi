@@ -5,7 +5,7 @@
 
 **A movie and series metadata platform on GCP.** Every night it pulls titles from TMDB, IMDb and Wikidata, works out which records describe the same film or series, merges them into one *golden record* per title, and serves those records through a REST API with semantic search. All infrastructure is in Terraform. It started as a local Docker stack with MariaDB, and was then migrated to BigQuery and MongoDB Atlas.
 
-> **Status (2026-12-17):** all seven build phases are done ([CLAUDE.md](CLAUDE.md) has the brief). The pipeline runs unattended every night at 03:00 Helsinki time, and the API is live on Cloud Run.
+> **Status (2026-12-17):** all seven build phases are done. The pipeline runs unattended every night at 03:00 Helsinki time, and the API is live on Cloud Run.
 
 ## The problem
 

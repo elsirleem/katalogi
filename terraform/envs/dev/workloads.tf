@@ -1,6 +1,6 @@
 # The cloud pipeline (ADR-0003, ADR-0007): Cloud Run jobs for each step, the serving-sync
 # service, and the daily workflow that runs the jobs in order. One service account per
-# workload (CLAUDE.md rule 7), each granted roles on the resources it touches and no others.
+# workload (least privilege), each granted roles on the resources it touches and no others.
 
 locals {
   images = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}"
