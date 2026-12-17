@@ -5,6 +5,8 @@
 #
 # Argument: {"run_date": "YYYY-MM-DD"} runs (or re-runs) that day. Default: today in UTC.
 # Every job replaces its own data for the date, so re-running a day is safe.
+# Optional "dbt_vars": more dbt vars for this run's build. The alert drill uses
+# {"min_match_rate": 1.01} to make the build fail on purpose (ADR-0011).
 
 main:
   params: [args]
@@ -14,6 +16,7 @@ main:
           - project: ${sys.get_env("GOOGLE_CLOUD_PROJECT_ID")}
           - region: ${sys.get_env("GOOGLE_CLOUD_LOCATION")}
           - run_date: ${text.substring(time.format(sys.now()), 0, 10)}
+          - extra_dbt_vars: {}
     - date_from_argument:
         switch:
           - condition: ${args != null}
@@ -21,10 +24,12 @@ main:
               - use_given_date:
                   assign:
                     - run_date: ${default(map.get(args, "run_date"), run_date)}
+                    - extra_dbt_vars: ${default(map.get(args, "dbt_vars"), extra_dbt_vars)}
     - dbt_vars:
         assign:
           - dbt_vars_map:
               run_date: ${run_date}
+          - dbt_vars_map: ${map.merge(extra_dbt_vars, dbt_vars_map)} # run_date always wins
           - dbt_vars: ${json.encode_to_string(dbt_vars_map)}
     - ingest_imdb:
         call: run_job
@@ -82,7 +87,7 @@ main:
         return: ${"pipeline finished for " + run_date}
 
 # Run one Cloud Run job with the given arguments and wait for it. A failed execution raises,
-# which fails the workflow.
+# which fails the workflow. A cancelled one doesn't raise by itself, so it is checked too.
 run_job:
   params: [project, region, job, job_args]
   steps:
@@ -105,6 +110,10 @@ run_job:
           connector_params:
             timeout: 14400 # a full TMDB refresh can take hours; daily runs take minutes
         result: execution
+    - check_succeeded:
+        switch:
+          - condition: ${default(map.get(execution, "succeededCount"), 0) < 1}
+            raise: '${"job " + job + " did not succeed (cancelled?): " + execution.name}'
     - log_finished:
         call: sys.log
         args:
