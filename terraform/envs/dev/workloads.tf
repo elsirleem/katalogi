@@ -16,6 +16,7 @@ locals {
     "pipeline-trigger" = "Cloud Scheduler: starts the daily workflow"
     "pubsub-push"      = "Pub/Sub: pushes events to serving-sync"
     "katalogi-api"     = "API: serves golden records over HTTPS" # ids need 6+ characters
+    "ai-overviews"     = "AI: machine-translates missing Finnish overviews"
   }
   sa = { for name, sa in google_service_account.workload : name => sa.member }
 
@@ -26,8 +27,8 @@ locals {
     raw          = { "roles/bigquery.dataEditor" = local.ingest_jobs, "roles/bigquery.dataViewer" = ["transform"] }
     staging      = { "roles/bigquery.dataEditor" = ["transform"] }
     intermediate = { "roles/bigquery.dataEditor" = ["transform"] }
-    marts        = { "roles/bigquery.dataEditor" = ["transform"], "roles/bigquery.dataViewer" = ["publish"] }
-    ai           = { "roles/bigquery.dataEditor" = ["transform"] } # dbt creates the remote model
+    marts        = { "roles/bigquery.dataEditor" = ["transform"], "roles/bigquery.dataViewer" = ["publish", "ai-overviews", "katalogi-api"] }
+    ai           = { "roles/bigquery.dataEditor" = ["transform"], "roles/bigquery.dataViewer" = ["katalogi-api"] } # dbt creates the remote model; the API calls it
   }
   dataset_grants = merge(flatten([
     for dataset, roles in local.dataset_access : [
@@ -43,6 +44,9 @@ locals {
     "transform|roles/bigquery.jobUser"       = { name = "transform", role = "roles/bigquery.jobUser" } # queries
     "pipeline|roles/run.viewer"              = { name = "pipeline", role = "roles/run.viewer" }        # wait for executions
     "pipeline|roles/logging.logWriter"       = { name = "pipeline", role = "roles/logging.logWriter" } # workflow step logs
+    "ai-overviews|roles/bigquery.jobUser"    = { name = "ai-overviews", role = "roles/bigquery.jobUser" }
+    "ai-overviews|roles/cloudtranslate.user" = { name = "ai-overviews", role = "roles/cloudtranslate.user" } # no per-call IAM
+    "katalogi-api|roles/bigquery.jobUser"    = { name = "katalogi-api", role = "roles/bigquery.jobUser" }    # semantic search
   }
 
   # Settings every pipeline job shares.
@@ -77,7 +81,7 @@ data "google_service_account" "ci_deploy" {
 }
 
 resource "google_service_account_iam_member" "deployer_acts_as" {
-  for_each = toset(["ingest-imdb", "ingest-wikidata", "ingest-tmdb", "transform", "publish", "serving-sync", "katalogi-api"])
+  for_each = toset(["ingest-imdb", "ingest-wikidata", "ingest-tmdb", "transform", "publish", "serving-sync", "katalogi-api", "ai-overviews"])
 
   service_account_id = google_service_account.workload[each.value].name
   role               = "roles/iam.serviceAccountUser"
@@ -149,6 +153,15 @@ resource "google_project_iam_member" "workloads" {
   member  = local.sa[each.value.name]
 }
 
+# Only this table: the job appends translations and can't touch the embedding model.
+resource "google_bigquery_table_iam_member" "ai_overviews_writes" {
+  project    = var.project_id
+  dataset_id = module.bigquery.dataset_ids["ai"]
+  table_id   = module.bigquery.table_ids["ai.fi_overviews"]
+  role       = "roles/bigquery.dataEditor"
+  member     = local.sa["ai-overviews"]
+}
+
 resource "google_pubsub_topic_iam_member" "tmdb_publishes" {
   project = var.project_id
   topic   = module.title_changed.topic_name
@@ -218,6 +231,19 @@ locals {
       memory     = "1Gi"
       timeout    = "3600s"
       env        = { GCP_PROJECT_ID = var.project_id, GCP_LOCATION = var.region }
+      secret_env = {}
+    }
+    "ai-overviews" = {
+      command = ["katalogi"]
+      args    = ["ai-overviews"]
+      memory  = "512Mi"
+      timeout = "1800s"
+      env = {
+        GCP_PROJECT_ID       = var.project_id
+        GCP_LOCATION         = var.region
+        LOG_FORMAT           = "json"
+        AI_OVERVIEWS_PER_RUN = tostring(var.ai_overviews_per_run)
+      }
       secret_env = {}
     }
     "publish" = {

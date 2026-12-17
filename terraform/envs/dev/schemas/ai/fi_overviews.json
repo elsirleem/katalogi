@@ -1,0 +1,9 @@
+[
+  {"name": "katalogi_id", "type": "STRING", "mode": "REQUIRED", "description": "Golden record the translation is for."},
+  {"name": "source_sha256", "type": "STRING", "mode": "REQUIRED", "description": "SHA-256 (hex) of the English overview that was translated."},
+  {"name": "method", "type": "STRING", "mode": "REQUIRED", "description": "What made it, e.g. cloud-translation-v3/nmt."},
+  {"name": "method_version", "type": "STRING", "mode": "REQUIRED", "description": "Version of the request (model, languages, options): a new version retranslates everything."},
+  {"name": "overview_fi", "type": "STRING", "mode": "REQUIRED", "description": "The Finnish overview."},
+  {"name": "characters", "type": "INT64", "mode": "REQUIRED", "description": "Characters sent for translation: what Cloud Translation bills."},
+  {"name": "created_at", "type": "TIMESTAMP", "mode": "REQUIRED"}
+]
