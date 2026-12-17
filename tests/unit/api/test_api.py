@@ -51,6 +51,7 @@ class FakeRepository:
         self.titles = {t.katalogi_id: t for t in titles}
         self.healthy = healthy
         self.filters: list[TitleFilter] = []
+        self.pings = 0
 
     def get(self, katalogi_id: str) -> GoldenTitle | None:
         return self.titles.get(katalogi_id)
@@ -78,6 +79,7 @@ class FakeRepository:
         return [ProviderCount(provider="Netflix", titles=1)]
 
     def ping(self) -> None:
+        self.pings += 1
         if not self.healthy:
             raise ConnectionError("mongo down")
 
@@ -271,3 +273,11 @@ def test_providers_are_listed(client: TestClient) -> None:
 def test_responses_say_how_long_the_app_took(client: TestClient) -> None:
     timing = client.get(f"/titles/{SHAWSHANK.katalogi_id}").headers["Server-Timing"]
     assert re.fullmatch(r"app;dur=\d+(\.\d+)?", timing)
+
+
+def test_health_pings_mongodb_at_most_once_per_interval() -> None:
+    repository = FakeRepository([])
+    with make_client(repository) as c:
+        for _ in range(5):
+            assert c.get("/health").status_code == 200
+    assert repository.pings == 1

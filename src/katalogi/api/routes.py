@@ -2,13 +2,14 @@ import re
 from typing import Annotated, Any, Literal
 
 import structlog
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from katalogi.api.deps import Repo
 from katalogi.api.errors import ErrorResponse
+from katalogi.api.health import MongoCheck
 from katalogi.api.pagination import TitlePage, fetch_page
 from katalogi.models import (
     KATALOGI_ID_PATTERN,
@@ -62,12 +63,10 @@ availability_router = APIRouter(prefix="/availability", tags=["availability"], r
     response_model=HealthResponse,
     responses={503: {"model": HealthResponse, "description": "A dependency is down"}},
 )
-def health(repo: Repo) -> HealthResponse | JSONResponse:
-    """Liveness plus a MongoDB ping. No API key needed."""
-    try:
-        repo.ping()
-    except Exception as exc:
-        log.warning("health_check_failed", dependency="mongodb", error=str(exc))
+def health(request: Request, repo: Repo) -> HealthResponse | JSONResponse:
+    """Liveness plus a MongoDB check, at most one ping per 10 s per instance. No API key needed."""
+    mongo_check: MongoCheck = request.app.state.mongo_check
+    if not mongo_check.ok(repo):
         body = HealthResponse(status="unavailable", checks={"mongodb": "unreachable"})
         return JSONResponse(body.model_dump(), status_code=503)
     return HealthResponse(status="ok", checks={"mongodb": "ok"})
