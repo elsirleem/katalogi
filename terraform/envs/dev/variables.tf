@@ -62,6 +62,18 @@ variable "api_max_instances" {
   default     = 3
 }
 
+variable "budget_guard_at" {
+  description = "Share of the monthly budget at which budget-guard makes the API private (1 = the full budget)."
+  type        = number
+  default     = 1
+}
+
+variable "alert_emails" {
+  description = "Addresses Cloud Monitoring emails when an alert fires. Empty: alerts still open incidents in the console, but nobody is emailed."
+  type        = list(string)
+  default     = []
+}
+
 variable "bigquery_daily_query_mib" {
   description = "Most query bytes (MiB) the whole project may process per day: 30 GiB x 31 days stays inside the free 1 TiB a month."
   type        = number
