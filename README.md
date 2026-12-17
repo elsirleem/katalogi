@@ -2,7 +2,7 @@
 
 Unified movie and series metadata platform. Katalogi ingests TMDB, IMDb and Wikidata, matches the same title across all three into one golden record, and serves it through a REST API. It starts as a local Docker stack and is then migrated to GCP with Terraform.
 
-> **Status:** Phase 3 (migration to GCP). The local platform from Phase 1 runs as before; the same pipeline now also runs on GCP ([docs/MIGRATION.md](docs/MIGRATION.md)). The full brief and build phases are in [CLAUDE.md](CLAUDE.md).
+> **Status:** Phases 0–3 done; next is Phase 4 (the API on Cloud Run). The local platform from Phase 1 runs as before, and the same pipeline runs on GCP every day at 03:00 Helsinki time ([docs/MIGRATION.md](docs/MIGRATION.md)). The full brief and build phases are in [CLAUDE.md](CLAUDE.md).
 
 ## How it works (Phase 1)
 
