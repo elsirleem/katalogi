@@ -1,7 +1,8 @@
 name: Deploy
 
 # Ships code, not infrastructure: on every merge to main that changes an image, build the
-# app and dbt images and roll them out to the dev pipeline jobs and serving-sync.
+# app and dbt images, roll them out to the dev pipeline jobs, serving-sync and the API, then
+# test the deployed API.
 # Infrastructure changes are applied by a person with `terraform apply`.
 
 on:
@@ -15,6 +16,7 @@ on:
       - "Dockerfile"
       - ".dockerignore"
       - "scripts/deploy.sh"
+      - "tests/dev/**"
       - ".github/workflows/deploy.yml"
   workflow_dispatch: # re-deploy by hand; only accepted on main (see below)
 
@@ -53,3 +55,19 @@ jobs:
 
       - name: Build, push and roll out
         run: scripts/deploy.sh "${GITHUB_SHA::12}"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      # The brief's integration tests against dev: the API just deployed, with real data.
+      # The key is masked so it can't appear in the log, whatever a test prints.
+      - name: Test the deployed API
+        run: |
+          uv sync --locked
+          key="$(gcloud secrets versions access latest --secret=api-key --project="$PROJECT_ID")"
+          echo "::add-mask::$key"
+          export KATALOGI_API_KEY="$key"
+          export KATALOGI_API_URL="$(gcloud run services describe api --region="$REGION" \
+            --project="$PROJECT_ID" --format='value(status.url)')"
+          uv run pytest -m dev

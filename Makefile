@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format test test-integration up ingest logs down tf-fmt tf-validate plan-dev apply-dev deploy-dev pipeline-dev
+.PHONY: help install lint format test test-integration up ingest logs down tf-fmt tf-validate plan-dev apply-dev deploy-dev pipeline-dev test-dev bench-dev
 
 # Terraform roots and modules that tf-validate checks.
 TF_DIRS := terraform/bootstrap terraform/envs/dev $(wildcard terraform/modules/*)
@@ -68,3 +68,14 @@ deploy-dev: ## Build, push and roll out the images to dev (what CI does on merge
 pipeline-dev: ## Run the daily pipeline in dev now and wait (DATE=YYYY-MM-DD for another day)
 	gcloud workflows run daily-pipeline --project=$(DEV_PROJECT) --location=$(DEV_REGION) \
 		--data='$(if $(DATE),{"run_date": "$(DATE)"},{})'
+
+# The dev API's URL and key, read when a target runs. The targets are @-quiet, so the
+# command lines (and the key) are never echoed.
+DEV_API_ENV = KATALOGI_API_URL="$$(gcloud run services describe api --region=$(DEV_REGION) --project=$(DEV_PROJECT) --format='value(status.url)')" \
+	KATALOGI_API_KEY="$$(gcloud secrets versions access latest --secret=api-key --project=$(DEV_PROJECT))"
+
+test-dev: ## Run the API tests against the deployed dev API (read-only; CI runs them after each deploy)
+	@$(DEV_API_ENV) uv run pytest -m dev
+
+bench-dev: ## Time id lookups on the dev API, client and app side (target: p95 < 200 ms)
+	@$(DEV_API_ENV) uv run katalogi bench
