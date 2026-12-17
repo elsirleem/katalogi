@@ -22,7 +22,7 @@ module "api" {
   project_id            = var.project_id
   region                = var.region
   name                  = "api"
-  service_account_email = google_service_account.workload["api"].email
+  service_account_email = google_service_account.workload["katalogi-api"].email
   ingress               = "INGRESS_TRAFFIC_ALL"
   max_instances         = var.api_max_instances # caps the bill if someone floods the URL
   labels                = local.labels
