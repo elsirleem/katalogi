@@ -2,7 +2,7 @@
 
 Unified movie and series metadata platform. Katalogi ingests TMDB, IMDb and Wikidata, matches the same title across all three into one golden record, and serves it through a REST API. It starts as a local Docker stack and is then migrated to GCP with Terraform.
 
-> **Status:** Phases 0–4 done; next is Phase 5 (AI features). The local platform from Phase 1 runs as before, the same pipeline runs on GCP every day at 03:00 Helsinki time ([docs/MIGRATION.md](docs/MIGRATION.md)), and the API is on Cloud Run. The full brief and build phases are in [CLAUDE.md](CLAUDE.md).
+> **Status:** Phases 0–5 done; next is Phase 6 (observability and hardening). The local platform from Phase 1 runs as before, the same pipeline runs on GCP every day at 03:00 Helsinki time ([docs/MIGRATION.md](docs/MIGRATION.md)), the API is on Cloud Run, and it has semantic search and similar titles. The full brief and build phases are in [CLAUDE.md](CLAUDE.md).
 
 ## How it works (Phase 1)
 
@@ -45,6 +45,8 @@ curl -s -H "X-API-Key: $KEY" http://127.0.0.1:8000/titles/by-external/imdb/tt011
 | `GET /titles?q=&type=&year_from=&year_to=&genre=&limit=&cursor=` | Titles matching every filter given, most IMDb votes first. `q` matches words in the original, English or Finnish title, ignoring case and accents |
 | `GET /availability?region=FI&provider=&type=&limit=&cursor=` | Titles on a Finnish provider (`type`: `flatrate`, `rent` or `buy`) |
 | `GET /availability/providers` | Provider names, with how many titles each has |
+| `GET /titles/{katalogi_id}/similar?limit=` | The 10 nearest titles by meaning, with a score (GCP only; empty locally) |
+| `GET /search/semantic?q=&limit=` | Titles closest in meaning to a description, in English or Finnish (GCP only; 503 locally) |
 
 Lists return summaries and a `next_cursor`: pass it back as `cursor` for the next page, until it's `null`.
 
@@ -82,6 +84,54 @@ make bench-dev   # id-lookup latency, client and app side
 - **Public URL, private key.** Anyone can reach the URL, but every data endpoint needs the key, which Terraform generates into Secret Manager. Share it privately; don't publish it. Why public, and what that costs: [ADR-0009](docs/adr/0009-api-on-cloud-run.md).
 - **Latency:** p95 is 46 ms in Cloud Run and 89 ms seen from Amsterdam, against a 200 ms target. Most of it is the round trip to Atlas.
 - **Cold start:** after a while idle, the first request takes about 5 s while an instance starts. Before showing it to someone, open `/health` a minute ahead.
+
+## AI features (Phase 5)
+
+```
+nightly   golden_titles ─▶ ai-overviews ─▶ Cloud Translation ─▶ ai.fi_overviews ─▶ (dbt) overview.fi, flagged
+          golden_titles ─▶ title_embeddings ─▶ title_similar ─▶ publish ─▶ MongoDB "similar"
+                           (Vertex AI via        (VECTOR_SEARCH,
+                            BigQuery ML)          top 10 each)
+per call  /search/semantic ─▶ BigQuery: embed the query + VECTOR_SEARCH ─▶ summaries from MongoDB
+```
+
+- **Embeddings:** every title's names, type, year, genres and overview, embedded by Vertex AI's `gemini-embedding-001` (768 dimensions) through a BigQuery ML remote model. dbt re-embeds only titles whose text changed.
+- **Similar titles:** computed nightly for every title, so `/similar` is a plain MongoDB lookup.
+- **Semantic search:** live. One BigQuery query embeds the text you send and finds the nearest titles: about 1.3 s seen from Amsterdam, 80 ms for a repeat answered from the cache. Every search is capped: at most 100 MiB billed per query, and daily BigQuery quotas for the API and the project.
+- **Finnish overviews:** 145 titles had an English overview but no Finnish one from TMDB. `ai-overviews` translates them with Cloud Translation, at most 50 a night, flagged `overview.fi_ai_generated` with the method in `lineage.ai_generator` (`cloud-translation-v3/nmt@1`). All 145 are done; new titles are translated the night they arrive. TMDB's Finnish always wins.
+- **Free-account constraints:** the billing account is a free trial, which can't call Gemini text models. Translation stands in for generated synopses ([ADR-0010](docs/adr/0010-ai-features-on-a-free-account.md)).
+
+```bash
+curl -s -H "X-API-Key: $KEY" --get "$URL/search/semantic" --data-urlencode "q=mafia family saga" -d limit=5
+curl -s -H "X-API-Key: $KEY" "$URL/titles/kt_958c9df0c86c28c5/similar?limit=5"   # The Shawshank Redemption
+make ai-costs-dev   # the last day's AI cost lines
+```
+
+### Example searches
+
+The top 5 for each query, from the dev API on 2026-12-17 (3,000 titles, most IMDb votes first):
+
+| Query | Top 5 (score) |
+|---|---|
+| `dark nordic crime series` | Dark (0.72) · The Killing (0.71) · Dept. Q (0.69) · The Sinner (0.69) · Fargo (0.68) |
+| `a banker wrongly jailed for murder plans his escape` | The Shawshank Redemption (0.70) · Escape from Alcatraz (0.68) · Escape Plan (0.67) · The Fugitive (0.66) · The Great Escape (0.66) |
+| `mafia family saga` | The Godfather (0.70) · The Godfather Part II (0.69) · The Family (0.68) · MobLand (0.68) · The Godfather Part III (0.67) |
+| `dinosaurs brought back to life in a theme park` | Jurassic Park (0.72) · Jurassic World (0.70) · The Lost World: Jurassic Park (0.65) · Jurassic World: Fallen Kingdom (0.64) · Jurassic World: Dominion (0.64) |
+| `elokuva sodasta ja ystävyydestä` (Finnish: "a film about war and friendship") | War Horse (0.73) · Saving Private Ryan (0.71) · We Were Soldiers (0.71) · Im Westen nichts Neues (0.70) · The Deer Hunter (0.70) |
+
+- **What the results show:** a plot described without the title's name finds it (Shawshank), a Finnish query matches titles described in English, and a theme finds a whole franchise.
+- **The Nordic query:** the catalogue's 3,000 most-voted titles have no Nordic crime series, so the nearest are dark crime series from elsewhere, two of them from Danish originals (*The Killing*, *Dept. Q*). Countries aren't part of the embedded text yet.
+
+### What it costs
+
+Every run logs an `ai_cost` line per AI step:
+
+| Step | Measured | Cost |
+|---|---|---|
+| Embedding all 2,998 titles (first run) | 231,240 tokens | $0.035 |
+| Nightly embeddings | only titles whose text changed | cents a month |
+| Finnish overviews | at most 50 titles a night, capped at 400,000 characters a month | $0: Cloud Translation's first 500,000 characters a month are free |
+| One semantic search | 20 MiB of BigQuery | $0 inside the free 1 TiB a month (about 50,000 searches) |
 
 ## Cloud infrastructure
 
