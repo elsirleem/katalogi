@@ -11,7 +11,13 @@ from katalogi import __version__
 from katalogi.api.deps import request_context, require_api_key
 from katalogi.api.errors import install_error_handlers
 from katalogi.api.health import MongoCheck
-from katalogi.api.routes import availability_router, health_router, titles_router
+from katalogi.api.routes import (
+    availability_router,
+    health_router,
+    search_router,
+    titles_router,
+)
+from katalogi.api.search import BigQuerySemanticSearch, SemanticSearch
 from katalogi.config import Settings, get_settings
 from katalogi.log import configure_logging
 from katalogi.serving.mongo import MongoTitleRepository, TitleRepository
@@ -27,7 +33,9 @@ send your own to correlate logs.
 
 
 def create_app(
-    settings: Settings | None = None, repository: TitleRepository | None = None
+    settings: Settings | None = None,
+    repository: TitleRepository | None = None,
+    search: SemanticSearch | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     if not settings.api_key.get_secret_value():
@@ -58,9 +66,11 @@ def create_app(
     )
     app.state.settings = settings
     app.state.mongo_check = MongoCheck()
+    app.state.semantic_search = search or BigQuerySemanticSearch(settings)
     app.middleware("http")(request_context)
     install_error_handlers(app)
     app.include_router(health_router)
     app.include_router(titles_router, dependencies=[Depends(require_api_key)])
     app.include_router(availability_router, dependencies=[Depends(require_api_key)])
+    app.include_router(search_router, dependencies=[Depends(require_api_key)])
     return app

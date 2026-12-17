@@ -1,12 +1,12 @@
 """MongoDB serving store: golden records keyed by katalogi_id."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import batched
-from typing import Any, Literal, Protocol, Self
+from typing import Any, Literal, NamedTuple, Protocol, Self
 
-from pymongo import ASCENDING, DESCENDING, TEXT, IndexModel, MongoClient, ReplaceOne
+from pymongo import ASCENDING, DESCENDING, TEXT, IndexModel, MongoClient, ReplaceOne, UpdateOne
 from pymongo.collection import Collection
 
 from katalogi.config import Settings
@@ -66,6 +66,11 @@ class TitleFilter:
     available: bool = False  # on at least one Finnish provider
 
 
+class Neighbour(NamedTuple):
+    katalogi_id: str
+    score: float
+
+
 @dataclass(frozen=True)
 class Position:
     """The last title of a page, in list order. The next page starts right after it."""
@@ -92,6 +97,14 @@ class TitleRepository(Protocol):
 
     def providers(self) -> list[ProviderCount]:
         """Every Finnish provider with how many titles it has, most first."""
+        ...
+
+    def similar(self, katalogi_id: str) -> list[Neighbour] | None:
+        """The title's nearest neighbours, nearest first; None if there's no such title."""
+        ...
+
+    def summaries(self, katalogi_ids: Sequence[str]) -> list[TitleSummary]:
+        """Summaries of these titles, in the order given; unknown ids are left out."""
         ...
 
     def ping(self) -> None:
@@ -219,6 +232,30 @@ class MongoTitleRepository:
             ProviderCount(provider=doc["_id"], titles=doc["titles"])
             for doc in self._titles.aggregate(pipeline)
         ]
+
+    def similar(self, katalogi_id: str) -> list[Neighbour] | None:
+        doc = self._titles.find_one({"_id": katalogi_id}, {"similar": 1})
+        if doc is None:
+            return None
+        return [Neighbour(n["katalogi_id"], n["score"]) for n in doc.get("similar", [])]
+
+    def summaries(self, katalogi_ids: Sequence[str]) -> list[TitleSummary]:
+        found = self._titles.find({"_id": {"$in": list(katalogi_ids)}}, SUMMARY_PROJECTION)
+        by_id = {doc["katalogi_id"]: TitleSummary.model_validate(doc) for doc in found}
+        return [by_id[i] for i in katalogi_ids if i in by_id]
+
+    def set_similar(
+        self, neighbours: Iterable[tuple[str, list[Neighbour]]], batch_size: int = 1000
+    ) -> int:
+        """Store each title's neighbours on its record (after the records are published)."""
+        written = 0
+        for batch in batched(neighbours, batch_size):
+            ops = [
+                UpdateOne({"_id": kid}, {"$set": {"similar": [n._asdict() for n in near]}})
+                for kid, near in batch
+            ]
+            written += self._titles.bulk_write(ops, ordered=False).matched_count
+        return written
 
     def iter_all(self) -> Iterator[GoldenTitle]:
         for doc in self._titles.find({}).sort("_id", ASCENDING):

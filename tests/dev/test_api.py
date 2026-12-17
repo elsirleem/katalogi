@@ -88,3 +88,21 @@ def test_availability_by_provider(api: httpx.Client) -> None:
     titles = get(api, "/availability", provider=name, limit=10)["items"]
     assert len(titles) == min(10, providers[0]["titles"])
     assert all(name in {a["provider"] for a in t["availability_fi"]} for t in titles)
+
+
+def test_similar_titles_are_ranked_neighbours(api: httpx.Client) -> None:
+    film = get(api, f"/titles/by-external/imdb/{SHAWSHANK_IMDB}")
+    similar = get(api, f"/titles/{film['katalogi_id']}/similar")["items"]
+    scores = [t["score"] for t in similar]
+
+    assert len(similar) == 10
+    assert film["katalogi_id"] not in {t["katalogi_id"] for t in similar}
+    assert scores == sorted(scores, reverse=True)
+    assert all(0 < s <= 1 for s in scores)
+
+
+def test_semantic_search_finds_a_film_by_its_plot(api: httpx.Client) -> None:
+    hits = get(
+        api, "/search/semantic", q="a banker wrongly jailed for murder plans his escape", limit=5
+    )["items"]
+    assert SHAWSHANK_IMDB in {t["ids"]["imdb"] for t in hits}

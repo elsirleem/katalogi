@@ -57,6 +57,15 @@ class Settings(BaseSettings):
     # Pub/Sub topic for title-changed events. Empty: events are not published.
     title_changed_topic: str = ""
 
+    # --- AI (Phase 5, ADR-0010) ---
+    bigquery_ai_dataset: str = "ai"
+    # The brief's cap on AI calls per run: Finnish overviews translated by ai-overviews.
+    ai_overviews_per_run: int = Field(default=50, ge=0, le=500)
+    # Stop translating for the month here: Cloud Translation's free tier is 500,000.
+    ai_translation_monthly_characters: int = Field(default=400_000, ge=0, le=500_000)
+    # A semantic search query that would bill more than this fails instead (~20 MB today).
+    semantic_search_max_bytes_billed: int = Field(default=100 * 2**20, gt=0)
+
     # --- Entity resolution ---
     match_min_confidence: float = Field(default=0.85, ge=0, le=1)
 

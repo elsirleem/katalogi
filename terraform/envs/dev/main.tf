@@ -18,14 +18,17 @@ locals {
   }
 
   apis = [
+    "aiplatform.googleapis.com",
     "artifactregistry.googleapis.com",
     "bigquery.googleapis.com",
+    "bigqueryconnection.googleapis.com",
     "cloudscheduler.googleapis.com",
     "logging.googleapis.com",
     "pubsub.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
     "storage.googleapis.com",
+    "translate.googleapis.com",
     "workflowexecutions.googleapis.com",
     "workflows.googleapis.com",
   ]
@@ -70,6 +73,7 @@ module "bigquery" {
     staging      = { description = "Cleaned and typed source tables (dbt staging)." }
     intermediate = { description = "Entity resolution and joins (dbt intermediate)." }
     marts        = { description = "Golden titles and embeddings served to the API (dbt marts)." }
+    ai           = { description = "AI: the embedding model and machine-translated Finnish overviews." }
   }
 
   # Raw tables mirror the local MariaDB raw tables, one partition per ingest date.
@@ -86,6 +90,12 @@ module "bigquery" {
       }
     },
     {
+      # Written by the ai-overviews job, read by dbt (golden_titles) (ADR-0010).
+      "ai.fi_overviews" = {
+        description     = "Finnish overviews machine-translated from English, one row per translation."
+        schema          = file("${path.module}/schemas/ai/fi_overviews.json")
+        partition_field = "created_at"
+      }
       # Every title-changed event lands here, unchanged, via a BigQuery subscription.
       "raw.title_change_events" = {
         description     = "Pub/Sub title-changed messages, one row per message."

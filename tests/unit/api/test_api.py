@@ -1,6 +1,6 @@
 import base64
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import astuple
 from datetime import UTC, datetime
 
@@ -9,12 +9,13 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from katalogi.api.app import create_app
+from katalogi.api.search import SearchUnavailable
 from katalogi.config import Settings
 from katalogi.matching.golden import build_golden
 from katalogi.matching.records import ImdbTitle, parse_tmdb
 from katalogi.matching.resolve import Match
 from katalogi.models import GoldenTitle, ProviderCount, Rating, Ratings, TitleSummary
-from katalogi.serving.mongo import ExternalSource, Position, TitleFilter
+from katalogi.serving.mongo import ExternalSource, Neighbour, Position, TitleFilter
 from tests.conftest import load_fixture
 
 API_KEY = "test-key"
@@ -47,9 +48,15 @@ class FakeRepository:
     """Lists in the real order and pages like MongoDB, but records filters instead of applying
     them: the queries themselves are tested against MongoDB (tests/integration)."""
 
-    def __init__(self, titles: list[GoldenTitle], healthy: bool = True) -> None:
+    def __init__(
+        self,
+        titles: list[GoldenTitle],
+        healthy: bool = True,
+        neighbours: dict[str, list[Neighbour]] | None = None,
+    ) -> None:
         self.titles = {t.katalogi_id: t for t in titles}
         self.healthy = healthy
+        self.neighbours = neighbours or {}
         self.filters: list[TitleFilter] = []
         self.pings = 0
 
@@ -78,15 +85,39 @@ class FakeRepository:
     def providers(self) -> list[ProviderCount]:
         return [ProviderCount(provider="Netflix", titles=1)]
 
+    def similar(self, katalogi_id: str) -> list[Neighbour] | None:
+        return self.neighbours.get(katalogi_id, []) if katalogi_id in self.titles else None
+
+    def summaries(self, katalogi_ids: Sequence[str]) -> list[TitleSummary]:
+        return [
+            TitleSummary.model_validate(self.titles[i].model_dump())
+            for i in katalogi_ids
+            if i in self.titles
+        ]
+
     def ping(self) -> None:
         self.pings += 1
         if not self.healthy:
             raise ConnectionError("mongo down")
 
 
-def make_client(repository: FakeRepository) -> TestClient:
+class FakeSearch:
+    """Semantic search without BigQuery: fixed answers, or unavailable."""
+
+    def __init__(self, hits: list[Neighbour] | None = None) -> None:
+        self.hits = hits
+        self.queries: list[tuple[str, int]] = []
+
+    def nearest(self, query: str, limit: int) -> list[Neighbour]:
+        self.queries.append((query, limit))
+        if self.hits is None:
+            raise SearchUnavailable("Search is over its usage limit; try again later")
+        return self.hits[:limit]
+
+
+def make_client(repository: FakeRepository, search: FakeSearch | None = None) -> TestClient:
     settings = Settings(_env_file=None, api_key=SecretStr(API_KEY), log_format="console")  # type: ignore[call-arg]
-    return TestClient(create_app(settings, repository))
+    return TestClient(create_app(settings, repository, search or FakeSearch([])))
 
 
 @pytest.fixture
@@ -182,6 +213,8 @@ def test_openapi_schema_is_generated(client: TestClient) -> None:
         "/titles/by-external/{source}/{external_id}",
         "/availability",
         "/availability/providers",
+        "/titles/{katalogi_id}/similar",
+        "/search/semantic",
     } <= set(paths)
 
 
@@ -281,3 +314,79 @@ def test_health_pings_mongodb_at_most_once_per_interval() -> None:
         for _ in range(5):
             assert c.get("/health").status_code == 200
     assert repository.pings == 1
+
+
+NEIGHBOURS = [
+    Neighbour("kt_0000000000000002", 0.91),
+    Neighbour("kt_0000000000000009", 0.9),
+    Neighbour("kt_0000000000000001", 0.85),
+]
+
+
+def api(repository: FakeRepository, search: FakeSearch | None = None) -> TestClient:
+    c = make_client(repository, search)
+    c.headers["X-API-Key"] = API_KEY
+    return c
+
+
+def test_similar_titles_come_nearest_first_with_their_scores() -> None:
+    titles = [SHAWSHANK, variant(1, 500), variant(2, 900)]  # kt_..09 is unknown: skipped
+    with api(FakeRepository(titles, neighbours={SHAWSHANK.katalogi_id: NEIGHBOURS})) as c:
+        body = c.get(f"/titles/{SHAWSHANK.katalogi_id}/similar").json()
+        top = c.get(f"/titles/{SHAWSHANK.katalogi_id}/similar", params={"limit": 1}).json()
+
+    assert body["katalogi_id"] == SHAWSHANK.katalogi_id
+    assert [(t["katalogi_id"], t["score"]) for t in body["items"]] == [
+        ("kt_0000000000000002", 0.91),
+        ("kt_0000000000000001", 0.85),
+    ]
+    assert body["items"][0]["title"]["original"] == "The Shawshank Redemption"
+    assert [t["katalogi_id"] for t in top["items"]] == ["kt_0000000000000002"]
+
+
+def test_similar_titles_of_an_unknown_title_is_a_404(client: TestClient) -> None:
+    response = client.get("/titles/kt_0000000000000000/similar")
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+
+
+def test_semantic_search_returns_titles_with_scores() -> None:
+    search = FakeSearch([Neighbour(SHAWSHANK.katalogi_id, 0.72)])
+    with api(FakeRepository([SHAWSHANK]), search) as c:
+        body = c.get("/search/semantic", params={"q": "prison escape drama", "limit": 5}).json()
+
+    assert body["query"] == "prison escape drama"
+    assert [(t["ids"]["imdb"], t["score"]) for t in body["items"]] == [("tt0111161", 0.72)]
+    assert search.queries == [("prison escape drama", 5)]
+
+
+def test_semantic_search_over_its_limit_is_a_503() -> None:
+    with api(FakeRepository([SHAWSHANK]), FakeSearch(None)) as c:
+        response = c.get("/search/semantic", params={"q": "anything at all"})
+    assert response.status_code == 503
+    assert response.json()["error"] == {
+        "code": "unavailable",
+        "message": "Search is over its usage limit; try again later",
+        "request_id": response.headers["X-Request-ID"],
+    }
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/search/semantic",
+        "/search/semantic?q=a",
+        "/search/semantic?q=ok&limit=21",
+        f"/titles/{SHAWSHANK.katalogi_id}/similar?limit=11",
+    ],
+)
+def test_ai_endpoint_input_is_validated(client: TestClient, path: str) -> None:
+    assert client.get(path).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "path", ["/search/semantic?q=crime", f"/titles/{SHAWSHANK.katalogi_id}/similar"]
+)
+def test_ai_endpoints_need_a_valid_api_key(path: str) -> None:
+    with make_client(FakeRepository([SHAWSHANK])) as c:
+        assert c.get(path).status_code == 401

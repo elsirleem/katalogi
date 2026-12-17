@@ -13,7 +13,7 @@ terraform/
 | Root | What it holds | State |
 |---|---|---|
 | `bootstrap/` | Terraform state bucket, Workload Identity Federation for GitHub Actions, the read-only CI service account, the deploy service account (usable only by `deploy.yml` on `main`), the €10/month billing budget | `gs://katalogi-dev-tfstate/bootstrap` |
-| `envs/dev/` | Raw-zone bucket; BigQuery datasets and raw tables; the `title-changed` topic with its BigQuery and push subscriptions; Secret Manager secrets; Artifact Registry; one service account per workload; the Cloud Run jobs (`ingest-*`, `transform`, `publish`), the `serving-sync` service and the public `api` service with its generated API key; the `daily-pipeline` workflow and its schedule; the MongoDB Atlas project and cluster | `gs://katalogi-dev-tfstate/envs/dev` |
+| `envs/dev/` | Raw-zone bucket; BigQuery datasets and raw tables; the `title-changed` topic with its BigQuery and push subscriptions; Secret Manager secrets; Artifact Registry; one service account per workload; the Cloud Run jobs (`ingest-*`, `ai-overviews`, `transform`, `publish`), the `serving-sync` service and the public `api` service with its generated API key; the `daily-pipeline` workflow and its schedule; the AI pieces in `ai.tf` (the Vertex AI connection, the embedding model, BigQuery's daily query caps); the MongoDB Atlas project and cluster | `gs://katalogi-dev-tfstate/envs/dev` |
 
 | Module | Creates |
 |---|---|
@@ -169,7 +169,12 @@ Everything here is free tier or close to it at the 3,000-title scope:
   The API is public, so anyone's requests count: the first 2 million a month are free, and
   it runs at most 3 instances ([ADR-0009](../docs/adr/0009-api-on-cloud-run.md)).
 - **Workflows and Cloud Scheduler** run one execution a day (both have free tiers).
-- **BigQuery** load jobs are free, and queries read well under 1 GB a day.
+- **BigQuery** load jobs are free, and queries read well under 1 GB a day. Two quota
+  overrides in `envs/dev/ai.tf` cap queries at 30 GiB a day for the project and 10 GiB per
+  identity, so even a flood of public semantic searches stays inside the free 1 TiB a month.
+- **AI** ([ADR-0010](../docs/adr/0010-ai-features-on-a-free-account.md)): embedding every
+  title once cost $0.035, and nightly runs only embed changed titles. Cloud Translation stays
+  inside its free 500,000 characters a month: `ai-overviews` stops at 400,000.
 - **Atlas M0** is free.
 - **Artifact Registry** keeps 3 images per name, about 1.3 GB in all: cents a month over the
   free 0.5 GB.
