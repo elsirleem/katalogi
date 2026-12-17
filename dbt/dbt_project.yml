@@ -25,8 +25,8 @@ vars:
   # Neighbours kept per title for GET /titles/{id}/similar.
   similar_titles: 10
 
-on-run-start:
-  - "{{ create_embedding_model() }}"
+# ai.embedding_model itself is created by Terraform (terraform/envs/dev/ai.tf): creating a
+# remote model needs admin rights on the Vertex AI connection, using one doesn't.
 on-run-end:
   - "{{ log_ai_costs(results) }}"
 

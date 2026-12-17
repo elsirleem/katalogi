@@ -1,14 +1,15 @@
 {# The remote model behind the embeddings: Vertex AI through the vertex-ai connection
    (terraform/envs/dev/ai.tf). The same model embeds titles here and search queries in the
-   API (katalogi.api.search), so vectors are comparable. #}
+   API (katalogi.api.search), so their vectors can be compared. #}
 {% macro embedding_model() -%}
     `{{ target.project }}.ai.embedding_model`
 {%- endmacro %}
 
-{# Runs before every dbt run (on-run-start). "if not exists": a different model makes
-   vectors that can't be compared with the stored ones, so switching is deliberate:
-   dbt run-operation replace_embedding_model, then
-   dbt build --full-refresh --select title_embeddings+ #}
+{# Terraform creates the model (terraform/envs/dev/ai.tf). Switching models is deliberate:
+   a different model makes vectors that can't be compared with the stored ones. As someone
+   with admin rights on the connection:
+     dbt run-operation replace_embedding_model --vars '{embedding_endpoint: <model>}'
+     dbt build --full-refresh --select title_embeddings+ #}
 {% macro create_embedding_model(replace=false) -%}
     create {{ 'or replace model' if replace else 'model if not exists' }} {{ embedding_model() }}
     remote with connection `{{ target.project }}.{{ target.location }}.vertex-ai`
