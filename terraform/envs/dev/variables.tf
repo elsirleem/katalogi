@@ -79,3 +79,9 @@ variable "ai_overviews_per_run" {
   type        = number
   default     = 50
 }
+
+variable "embedding_endpoint" {
+  description = "Vertex AI embedding model behind ai.embedding_model (dbt's embedding_endpoint must match)."
+  type        = string
+  default     = "gemini-embedding-001"
+}

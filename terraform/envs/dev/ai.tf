@@ -61,3 +61,33 @@ resource "google_service_usage_consumer_quota_override" "bigquery_query_per_user
 
   depends_on = [google_project_service.apis]
 }
+
+# The remote model dbt embeds titles with and the API embeds search queries with. Creating it
+# needs admin rights on the connection (bigquery.connections.delegate), using it doesn't, so
+# it's created here once and the workloads only get connectionUser. "IF NOT EXISTS": switching
+# models means re-embedding every title, a deliberate step (dbt/macros/ai.sql).
+resource "random_id" "embedding_model_job" {
+  byte_length = 4 # BigQuery job ids are never reused, even after a rebuild from zero
+  keepers     = { endpoint = var.embedding_endpoint }
+}
+
+resource "google_bigquery_job" "embedding_model" {
+  project  = var.project_id
+  location = var.region
+  job_id   = "create_embedding_model_${random_id.embedding_model_job.hex}"
+  labels   = local.labels
+
+  query {
+    query              = <<-SQL
+      CREATE MODEL IF NOT EXISTS `${var.project_id}.${module.bigquery.dataset_ids["ai"]}.embedding_model`
+      REMOTE WITH CONNECTION `${var.project_id}.${var.region}.${google_bigquery_connection.vertex_ai.connection_id}`
+      OPTIONS (ENDPOINT = '${var.embedding_endpoint}')
+    SQL
+    use_legacy_sql     = false
+    create_disposition = "" # DDL: no destination table
+    write_disposition  = ""
+  }
+
+  # The connection's identity must be able to call Vertex AI before the model is created.
+  depends_on = [google_project_iam_member.connection_calls_vertex_ai]
+}
