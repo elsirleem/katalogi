@@ -68,20 +68,11 @@ flowchart LR
 
 | Layer | Tools |
 |---|---|
-| Language | Python 3.12, managed with uv |
-| Ingestion | httpx with tenacity retries; Polars for the IMDb dumps; SPARQL for Wikidata |
-| Raw storage | Google Cloud Storage (immutable, by date); BigQuery (date-partitioned tables) |
-| Transformation | dbt on BigQuery: staging → entity resolution → marts, with data tests and source freshness |
-| Serving | MongoDB Atlas; FastAPI, Pydantic and Uvicorn on Cloud Run |
-| Events | Pub/Sub: push to a Cloud Run service, and a BigQuery subscription |
-| Orchestration | Cloud Workflows and Cloud Scheduler, running Cloud Run jobs |
-| AI | Vertex AI embeddings through BigQuery ML; BigQuery `VECTOR_SEARCH`; Cloud Translation |
-| Infrastructure as code | Terraform (google, google-beta and mongodbatlas providers), state in GCS |
-| Security | Secret Manager; Workload Identity Federation, so no service-account keys; one service account per workload |
-| Observability | Structured JSON logs (structlog); Cloud Monitoring alerts in PromQL; a billing budget with a kill switch |
-| CI/CD | GitHub Actions: lint, tests and Terraform plan on every PR; build, deploy and test on every merge; Artifact Registry |
-| Code quality | ruff, mypy (strict), pytest, pre-commit |
-| Local "on-prem" stack | Docker Compose with MariaDB 11.8 and MongoDB 8.0 |
+| Ingestion | Python 3.12, httpx, Polars; Cloud Run jobs orchestrated by Cloud Workflows |
+| Storage and transformation | Google Cloud Storage, BigQuery, dbt |
+| Serving | MongoDB Atlas, FastAPI on Cloud Run, Pub/Sub |
+| AI | Vertex AI embeddings, BigQuery vector search |
+| Infrastructure and CI/CD | Terraform, GitHub Actions, Cloud Monitoring |
 
 ## Try the API
 
