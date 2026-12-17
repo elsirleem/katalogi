@@ -2,15 +2,22 @@ import re
 from typing import Annotated, Any, Literal
 
 import structlog
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from katalogi.api.deps import Repo
 from katalogi.api.errors import ErrorResponse
-from katalogi.models import GoldenTitle
-from katalogi.serving.mongo import ExternalSource
+from katalogi.api.pagination import TitlePage, fetch_page
+from katalogi.models import (
+    KATALOGI_ID_PATTERN,
+    AvailabilityType,
+    GoldenTitle,
+    ProviderCount,
+    TitleType,
+)
+from katalogi.serving.mongo import ExternalSource, TitleFilter
 
 log = structlog.get_logger(__name__)
 
@@ -28,7 +35,15 @@ EXTERNAL_ID_FORMATS: dict[ExternalSource, re.Pattern[str]] = {
 }
 
 KatalogiId = Annotated[
-    str, PathParam(pattern=r"^kt_[0-9a-f]{16}$", examples=["kt_3a1f0c9e8b7d6a52"])
+    str, PathParam(pattern=KATALOGI_ID_PATTERN, examples=["kt_3a1f0c9e8b7d6a52"])
+]
+Limit = Annotated[int, Query(ge=1, le=100, description="Titles per page.")]
+Cursor = Annotated[
+    str | None, Query(max_length=200, description="`next_cursor` from the previous page.")
+]
+Year = Annotated[int | None, Query(ge=1870, le=2100)]
+Region = Annotated[
+    Literal["FI"], Query(description="Only FI: Katalogi keeps Finnish availability only.")
 ]
 
 
@@ -39,6 +54,7 @@ class HealthResponse(BaseModel):
 
 health_router = APIRouter(tags=["ops"])
 titles_router = APIRouter(prefix="/titles", tags=["titles"], responses=ERRORS)
+availability_router = APIRouter(prefix="/availability", tags=["availability"], responses=ERRORS)
 
 
 @health_router.get(
@@ -55,6 +71,33 @@ def health(repo: Repo) -> HealthResponse | JSONResponse:
         body = HealthResponse(status="unavailable", checks={"mongodb": "unreachable"})
         return JSONResponse(body.model_dump(), status_code=503)
     return HealthResponse(status="ok", checks={"mongodb": "ok"})
+
+
+@titles_router.get("", response_model=TitlePage)
+def list_titles(
+    repo: Repo,
+    q: Annotated[
+        str | None,
+        Query(min_length=1, max_length=100, description="Words that must all be in a title."),
+    ] = None,
+    title_type: Annotated[TitleType | None, Query(alias="type")] = None,
+    year_from: Year = None,
+    year_to: Year = None,
+    genre: Annotated[str | None, Query(max_length=50, examples=["Drama"])] = None,
+    limit: Limit = 20,
+    cursor: Cursor = None,
+) -> TitlePage:
+    """Titles matching every filter given, most IMDb votes first.
+
+    `q` searches the original, English and Finnish titles, ignoring case and accents. `genre`
+    is an IMDb genre name (`Drama`, `Sci-Fi`, ...).
+    """
+    if year_from is not None and year_to is not None and year_from > year_to:
+        raise HTTPException(422, "year_from must not be after year_to")
+    title_filter = TitleFilter(
+        q=q, type=title_type, year_from=year_from, year_to=year_to, genre=genre
+    )
+    return fetch_page(repo, title_filter, cursor, limit)
 
 
 @titles_router.get("/by-external/{source}/{external_id}", response_model=GoldenTitle)
@@ -79,3 +122,33 @@ def get_title(katalogi_id: KatalogiId, repo: Repo) -> GoldenTitle:
     if title is None:
         raise HTTPException(404, f"No title with id {katalogi_id}")
     return title
+
+
+@availability_router.get("", response_model=TitlePage)
+def titles_on_provider(
+    repo: Repo,
+    region: Region = "FI",
+    provider: Annotated[
+        str | None,
+        Query(
+            max_length=100,
+            examples=["Netflix"],
+            description="Exact name, as `/availability/providers` lists it. Omit for any.",
+        ),
+    ] = None,
+    availability_type: Annotated[
+        AvailabilityType | None,
+        Query(alias="type", description="Included in a subscription, for rent, or for sale."),
+    ] = None,
+    limit: Limit = 20,
+    cursor: Cursor = None,
+) -> TitlePage:
+    """Titles available in Finland, on one provider or any, most IMDb votes first."""
+    title_filter = TitleFilter(provider=provider, availability=availability_type, available=True)
+    return fetch_page(repo, title_filter, cursor, limit)
+
+
+@availability_router.get("/providers", response_model=list[ProviderCount])
+def list_providers(repo: Repo, region: Region = "FI") -> list[ProviderCount]:
+    """Every provider with titles in Finland, and how many, most first."""
+    return repo.providers()

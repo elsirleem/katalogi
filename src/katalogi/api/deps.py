@@ -51,12 +51,15 @@ async def request_context(request: Request, call_next: RequestResponseEndpoint) 
 
     start = time.perf_counter()
     response = await call_next(request)
+    duration_ms = round((time.perf_counter() - start) * 1000, 1)
     response.headers["X-Request-ID"] = request_id
+    # Time spent in the app, so a client can tell it apart from the network (latency checks).
+    response.headers["Server-Timing"] = f"app;dur={duration_ms}"
     log.info(
         "request",
         method=request.method,
         path=request.url.path,
         status=response.status_code,
-        duration_ms=round((time.perf_counter() - start) * 1000, 1),
+        duration_ms=duration_ms,
     )
     return response

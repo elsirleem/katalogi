@@ -1,4 +1,7 @@
+import base64
+import re
 from collections.abc import Iterator
+from dataclasses import astuple
 from datetime import UTC, datetime
 
 import pytest
@@ -10,8 +13,8 @@ from katalogi.config import Settings
 from katalogi.matching.golden import build_golden
 from katalogi.matching.records import ImdbTitle, parse_tmdb
 from katalogi.matching.resolve import Match
-from katalogi.models import GoldenTitle
-from katalogi.serving.mongo import ExternalSource
+from katalogi.models import GoldenTitle, ProviderCount, Rating, Ratings, TitleSummary
+from katalogi.serving.mongo import ExternalSource, Position, TitleFilter
 from tests.conftest import load_fixture
 
 API_KEY = "test-key"
@@ -27,10 +30,27 @@ SHAWSHANK = build_golden(
 )
 
 
+def variant(n: int, imdb_votes: int | None) -> GoldenTitle:
+    """Another title like SHAWSHANK, with its own id and IMDb vote count."""
+    imdb = Rating(score=8.0, votes=imdb_votes) if imdb_votes is not None else None
+    return SHAWSHANK.model_copy(
+        update={"katalogi_id": f"kt_{n:016x}", "ratings": Ratings(imdb=imdb)}
+    )
+
+
+def list_key(votes: int | None, katalogi_id: str) -> tuple[bool, int, str]:
+    """MongoDB's list order: most votes first, missing votes last, then katalogi_id."""
+    return (votes is None, -(votes or 0), katalogi_id)
+
+
 class FakeRepository:
+    """Lists in the real order and pages like MongoDB, but records filters instead of applying
+    them: the queries themselves are tested against MongoDB (tests/integration)."""
+
     def __init__(self, titles: list[GoldenTitle], healthy: bool = True) -> None:
         self.titles = {t.katalogi_id: t for t in titles}
         self.healthy = healthy
+        self.filters: list[TitleFilter] = []
 
     def get(self, katalogi_id: str) -> GoldenTitle | None:
         return self.titles.get(katalogi_id)
@@ -42,6 +62,20 @@ class FakeRepository:
             ):
                 return t
         return None
+
+    def list_titles(
+        self, title_filter: TitleFilter, after: Position | None, limit: int
+    ) -> list[TitleSummary]:
+        self.filters.append(title_filter)
+        summaries = [TitleSummary.model_validate(t.model_dump()) for t in self.titles.values()]
+        ordered = sorted(summaries, key=lambda t: list_key(*astuple(Position.of(t))))
+        if after is not None:
+            start = list_key(after.imdb_votes, after.katalogi_id)
+            ordered = [t for t in ordered if list_key(*astuple(Position.of(t))) > start]
+        return ordered[:limit]
+
+    def providers(self) -> list[ProviderCount]:
+        return [ProviderCount(provider="Netflix", titles=1)]
 
     def ping(self) -> None:
         if not self.healthy:
@@ -141,6 +175,99 @@ def test_openapi_schema_is_generated(client: TestClient) -> None:
     paths = client.get("/openapi.json").json()["paths"]
     assert {
         "/health",
+        "/titles",
         "/titles/{katalogi_id}",
         "/titles/by-external/{source}/{external_id}",
+        "/availability",
+        "/availability/providers",
     } <= set(paths)
+
+
+def test_list_pages_through_every_title_once_in_vote_order() -> None:
+    titles = [variant(1, 500), variant(2, 900), variant(3, 900), variant(4, None), variant(5, 100)]
+    seen: list[str] = []
+    pages = 0
+    with make_client(FakeRepository(titles)) as c:
+        c.headers["X-API-Key"] = API_KEY
+        params: dict[str, str | int] = {"limit": 2}
+        while True:
+            body = c.get("/titles", params=params).json()
+            pages += 1
+            seen += [t["katalogi_id"] for t in body["items"]]
+            if body["next_cursor"] is None:
+                break
+            params["cursor"] = body["next_cursor"]
+
+    assert pages == 3
+    assert seen == [f"kt_{n:016x}" for n in (2, 3, 1, 5, 4)]
+
+
+def test_list_items_are_summaries(client: TestClient) -> None:
+    item = client.get("/titles").json()["items"][0]
+    assert item["title"]["fi"] == "Rita Hayworth - avain pakoon"
+    assert "people" not in item
+    assert "overview" not in item
+
+
+def test_list_passes_every_filter_to_the_repository() -> None:
+    repository = FakeRepository([SHAWSHANK])
+    with make_client(repository) as c:
+        c.headers["X-API-Key"] = API_KEY
+        response = c.get(
+            "/titles",
+            params={
+                "q": "shawshank",
+                "type": "movie",
+                "year_from": 1990,
+                "year_to": 2000,
+                "genre": "Drama",
+            },
+        )
+        c.get("/availability", params={"provider": "Netflix", "type": "flatrate"})
+        c.get("/availability")
+
+    assert response.status_code == 200
+    assert repository.filters == [
+        TitleFilter(q="shawshank", type="movie", year_from=1990, year_to=2000, genre="Drama"),
+        TitleFilter(provider="Netflix", availability="flatrate", available=True),
+        TitleFilter(available=True),
+    ]
+
+
+# Well-formed base64 JSON, but the id inside is not a katalogi_id.
+BAD_CURSOR = base64.urlsafe_b64encode(b'[10,"tt0111161"]').decode()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/titles?limit=0",
+        "/titles?limit=101",
+        "/titles?type=episode",
+        "/titles?year_from=2000&year_to=1990",
+        "/titles?cursor=not-a-cursor",
+        f"/titles?cursor={BAD_CURSOR}",
+        "/availability?region=SE",
+        "/availability?type=stream",
+        "/availability/providers?region=SE",
+    ],
+)
+def test_list_input_is_validated(client: TestClient, path: str) -> None:
+    response = client.get(path)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_request"
+
+
+@pytest.mark.parametrize("path", ["/titles", "/availability", "/availability/providers"])
+def test_lists_need_a_valid_api_key(path: str) -> None:
+    with make_client(FakeRepository([SHAWSHANK])) as c:
+        assert c.get(path).status_code == 401
+
+
+def test_providers_are_listed(client: TestClient) -> None:
+    assert client.get("/availability/providers").json() == [{"provider": "Netflix", "titles": 1}]
+
+
+def test_responses_say_how_long_the_app_took(client: TestClient) -> None:
+    timing = client.get(f"/titles/{SHAWSHANK.katalogi_id}").headers["Server-Timing"]
+    assert re.fullmatch(r"app;dur=\d+(\.\d+)?", timing)
