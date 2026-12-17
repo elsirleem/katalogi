@@ -114,11 +114,10 @@ run_job:
     # The result is the finished operation; its response is the job's Execution.
     - check_succeeded:
         assign:
-          - execution: ${default(map.get(operation, "response"), {})}
-          - execution_name: ${default(map.get(execution, "name"), operation.name)}
+          - execution_name: ${default(map.get(operation, ["response", "name"]), operation.name)}
     - fail_unless_succeeded:
         switch:
-          - condition: ${default(map.get(execution, "succeededCount"), 0) < 1}
+          - condition: ${default(map.get(operation, ["response", "succeededCount"]), 0) < 1}
             raise: '${"job " + job + " did not succeed (cancelled?): " + execution_name}'
     - log_finished:
         call: sys.log
