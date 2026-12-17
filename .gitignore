@@ -44,5 +44,5 @@ dbt/.user.yml
 *.tfplan
 terraform/modules/**/.terraform.lock.hcl
 
-# The project brief and agent instructions: local only
+# Local tooling
 CLAUDE.md
