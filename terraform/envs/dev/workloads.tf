@@ -27,6 +27,7 @@ locals {
     staging      = { "roles/bigquery.dataEditor" = ["transform"] }
     intermediate = { "roles/bigquery.dataEditor" = ["transform"] }
     marts        = { "roles/bigquery.dataEditor" = ["transform"], "roles/bigquery.dataViewer" = ["publish"] }
+    ai           = { "roles/bigquery.dataEditor" = ["transform"] } # dbt creates the remote model
   }
   dataset_grants = merge(flatten([
     for dataset, roles in local.dataset_access : [
