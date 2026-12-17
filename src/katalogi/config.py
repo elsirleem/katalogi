@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = Field(default=60, ge=0)
     semantic_search_per_minute: int = Field(default=10, ge=0)
 
+    # publish deletes titles the build no longer has, but refuses to delete more than this
+    # share of the served titles in one run: more likely a broken build than churn.
+    publish_max_removed_fraction: float = Field(default=0.1, ge=0, le=1)
+
     # --- budget-guard (ADR-0011) ---
     # The Cloud Run service it makes private: projects/<p>/locations/<r>/services/<name>.
     budget_guard_service: str = ""

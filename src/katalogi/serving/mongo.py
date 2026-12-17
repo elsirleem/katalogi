@@ -1,12 +1,12 @@
 """MongoDB serving store: golden records keyed by katalogi_id."""
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import batched
 from typing import Any, Literal, NamedTuple, Protocol, Self
 
-from pymongo import ASCENDING, DESCENDING, TEXT, IndexModel, MongoClient, ReplaceOne, UpdateOne
+from pymongo import ASCENDING, DESCENDING, TEXT, IndexModel, MongoClient, ReplaceOne
 from pymongo.collection import Collection
 
 from katalogi.config import Settings
@@ -69,6 +69,11 @@ class TitleFilter:
 class Neighbour(NamedTuple):
     katalogi_id: str
     score: float
+
+
+class Replaced(NamedTuple):
+    written: int
+    removed: list[str]  # katalogi_ids no longer in the build
 
 
 @dataclass(frozen=True)
@@ -185,14 +190,58 @@ class MongoTitleRepository:
         """Create any missing index, in one round trip: a no-op when they all exist."""
         self._titles.create_indexes(INDEXES)
 
-    def upsert_many(self, titles: Iterable[GoldenTitle], batch_size: int = 1000) -> int:
-        """Insert or replace by katalogi_id, so re-publishing the same build changes nothing."""
+    def upsert_many(
+        self,
+        titles: Iterable[GoldenTitle],
+        similar: Mapping[str, Sequence[Neighbour]] | None = None,
+        batch_size: int = 1000,
+    ) -> int:
+        """Insert or replace by katalogi_id, so re-publishing the same build changes nothing.
+        With `similar`, each record is written with its neighbours, in the same write."""
         written = 0
         for batch in batched(titles, batch_size):
-            ops = [ReplaceOne({"_id": t.katalogi_id}, _to_document(t), upsert=True) for t in batch]
+            ops = [
+                ReplaceOne({"_id": t.katalogi_id}, _to_document(t, similar), upsert=True)
+                for t in batch
+            ]
             self._titles.bulk_write(ops, ordered=False)
             written += len(ops)
         return written
+
+    def replace_catalogue(
+        self,
+        titles: Iterable[GoldenTitle],
+        similar: Mapping[str, Sequence[Neighbour]] | None = None,
+        max_removed_fraction: float = 0.1,
+    ) -> Replaced:
+        """Make the served titles exactly this build: upsert every title, then delete those
+        the build no longer has (they left the scope or stopped matching).
+
+        Re-running it fixes a run that died halfway. Refuses to delete more than
+        `max_removed_fraction` of the served titles: that's more likely a broken build than
+        real churn, so it raises (failing the job) instead, after the upserts.
+        """
+        published: set[str] = set()
+
+        def tracked() -> Iterator[GoldenTitle]:
+            for title in titles:
+                published.add(title.katalogi_id)
+                yield title
+
+        written = self.upsert_many(tracked(), similar)
+        stale = sorted(
+            doc["_id"] for doc in self._titles.find({"_id": {"$nin": list(published)}}, {"_id": 1})
+        )
+        served = written + len(stale)
+        if stale and len(stale) > max_removed_fraction * served:
+            raise RuntimeError(
+                f"The build would remove {len(stale)} of {served} served titles, over "
+                f"{max_removed_fraction:.0%}: refusing. They stay served; check the build, then "
+                "raise PUBLISH_MAX_REMOVED_FRACTION for one run if it's right."
+            )
+        if stale:
+            self._titles.delete_many({"_id": {"$in": stale}})
+        return Replaced(written, stale)
 
     def apply_tmdb_update(
         self, title_type: TitleType, tmdb_id: int, fetched_at: datetime, fields: Document
@@ -244,19 +293,6 @@ class MongoTitleRepository:
         by_id = {doc["katalogi_id"]: TitleSummary.model_validate(doc) for doc in found}
         return [by_id[i] for i in katalogi_ids if i in by_id]
 
-    def set_similar(
-        self, neighbours: Iterable[tuple[str, list[Neighbour]]], batch_size: int = 1000
-    ) -> int:
-        """Store each title's neighbours on its record (after the records are published)."""
-        written = 0
-        for batch in batched(neighbours, batch_size):
-            ops = [
-                UpdateOne({"_id": kid}, {"$set": {"similar": [n._asdict() for n in near]}})
-                for kid, near in batch
-            ]
-            written += self._titles.bulk_write(ops, ordered=False).matched_count
-        return written
-
     def iter_all(self) -> Iterator[GoldenTitle]:
         for doc in self._titles.find({}).sort("_id", ASCENDING):
             title = _from_document(doc)
@@ -279,8 +315,13 @@ class MongoTitleRepository:
         self.close()
 
 
-def _to_document(title: GoldenTitle) -> Document:
-    return {"_id": title.katalogi_id, **title.model_dump()}
+def _to_document(
+    title: GoldenTitle, similar: Mapping[str, Sequence[Neighbour]] | None = None
+) -> Document:
+    doc: Document = {"_id": title.katalogi_id, **title.model_dump()}
+    if similar is not None:
+        doc["similar"] = [n._asdict() for n in similar.get(title.katalogi_id, [])]
+    return doc
 
 
 def _from_document(doc: Document | None) -> GoldenTitle | None:
