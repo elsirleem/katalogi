@@ -11,7 +11,15 @@ from pymongo import MongoClient
 from katalogi.config import Settings
 from katalogi.ingest.tmdb import COLUMNS as TMDB_COLUMNS
 from katalogi.ingest.wikidata import COLUMNS as WIKIDATA_COLUMNS
-from katalogi.serving.mongo import Document, MongoTitleRepository
+from katalogi.models import (
+    Availability,
+    ExternalIds,
+    GoldenTitle,
+    Rating,
+    Ratings,
+    TitleNames,
+)
+from katalogi.serving.mongo import Document, MongoTitleRepository, Position, TitleFilter
 from katalogi.sources.tmdb import TmdbRef
 from katalogi.storage.mariadb import MariaDbStore
 from tests.unit.api.test_api import SHAWSHANK
@@ -130,3 +138,142 @@ def test_tmdb_update_applies_only_when_newer_than_the_record(
     assert stored is not None
     assert (stored.title.en, stored.lineage.updated_at) == ("New", newer)
     assert stored.title.original == SHAWSHANK.title.original
+
+
+def listed(
+    repository: MongoTitleRepository, title_filter: TitleFilter, page_size: int = 100
+) -> list[str]:
+    """Every katalogi_id the filter matches, walking the pages the way the API does."""
+    ids: list[str] = []
+    after: Position | None = None
+    while page := repository.list_titles(title_filter, after, page_size):
+        ids += [t.katalogi_id for t in page]
+        after = Position.of(page[-1])
+    return ids
+
+
+def title(n: int, votes: int | None, **fields: object) -> GoldenTitle:
+    """A test title with its own ids, no providers unless given, and `votes` IMDb votes."""
+    imdb = Rating(score=7.5, votes=votes) if votes is not None else None
+    own: dict[str, object] = {
+        "katalogi_id": f"kt_{n:016x}",
+        "ids": ExternalIds(imdb=f"tt{n:07d}", tmdb=n, wikidata=None),
+        "ratings": Ratings(imdb=imdb),
+        "availability_fi": [],
+    }
+    return SHAWSHANK.model_copy(update=own | fields)
+
+
+@pytest.fixture
+def catalogue(repository: MongoTitleRepository) -> MongoTitleRepository:
+    repository.ensure_indexes()
+    repository.upsert_many(
+        [
+            title(
+                1,
+                500,
+                type="series",
+                year=2015,
+                genres=["Crime", "Drama"],
+                title=TitleNames(original="Bron/Broen", en="The Bridge", fi="Silta"),
+                availability_fi=[
+                    Availability(provider="Netflix", type="rent"),
+                    Availability(provider="Viaplay", type="flatrate"),
+                ],
+            ),
+            title(
+                2,
+                900,
+                year=1994,
+                genres=["Drama"],
+                title=TitleNames(
+                    original="The Shawshank Redemption", fi="Rita Hayworth - avain pakoon"
+                ),
+                availability_fi=[
+                    Availability(provider="Netflix", type="flatrate"),
+                    Availability(provider="Netflix", type="buy"),
+                ],
+            ),
+            title(
+                3,
+                900,
+                year=2008,
+                genres=["Action", "Crime"],
+                title=TitleNames(original="The Dark Knight", fi="Yön ritari"),
+            ),
+            title(4, None, year=1950, genres=["Drama"], title=TitleNames(original="Unvoted")),
+            title(
+                5,
+                100,
+                year=2003,
+                genres=["Comedy"],
+                title=TitleNames(original="Mies vailla menneisyyttä"),
+            ),
+        ]
+    )
+    return repository
+
+
+def kt(*ns: int) -> list[str]:
+    return [f"kt_{n:016x}" for n in ns]
+
+
+@pytest.mark.parametrize("page_size", [1, 2, 3, 100])
+def test_pages_list_every_title_once_most_voted_first(
+    catalogue: MongoTitleRepository, page_size: int
+) -> None:
+    # Ties on votes go to the lower katalogi_id; titles without votes come last.
+    assert listed(catalogue, TitleFilter(), page_size) == kt(2, 3, 1, 5, 4)
+
+
+@pytest.mark.parametrize(
+    ("title_filter", "expected"),
+    [
+        (TitleFilter(q="shawshank"), kt(2)),
+        (TitleFilter(q="RITA hayworth"), kt(2)),  # Finnish title, any case
+        (TitleFilter(q="yon"), kt(3)),  # "Yön": accents ignored
+        (TitleFilter(q="menneisyytta"), kt(5)),
+        (TitleFilter(q="dark nonexistent"), []),  # every word must match
+        (TitleFilter(q="the"), kt(2, 3, 1)),  # no stop words: "the" is a word like any other
+        (TitleFilter(type="series"), kt(1)),
+        (TitleFilter(year_from=2000), kt(3, 1, 5)),
+        (TitleFilter(year_from=1990, year_to=2010), kt(2, 3, 5)),
+        (TitleFilter(genre="Crime"), kt(3, 1)),
+        (TitleFilter(genre="Drama", year_to=2000), kt(2, 4)),
+        (TitleFilter(available=True), kt(2, 1)),
+        (TitleFilter(provider="Netflix", available=True), kt(2, 1)),
+        # Same offer: title 1 is on Netflix to rent and on Viaplay in a subscription.
+        (TitleFilter(provider="Netflix", availability="flatrate", available=True), kt(2)),
+        (TitleFilter(availability="flatrate", available=True), kt(2, 1)),
+        (TitleFilter(provider="netflix", available=True), []),  # names are exact
+    ],
+)
+def test_list_filters_match_in_mongodb(
+    catalogue: MongoTitleRepository, title_filter: TitleFilter, expected: list[str]
+) -> None:
+    assert listed(catalogue, title_filter, page_size=2) == expected
+
+
+def test_list_returns_summaries(catalogue: MongoTitleRepository) -> None:
+    [first] = catalogue.list_titles(TitleFilter(q="shawshank"), None, 10)
+    assert first.title.fi == "Rita Hayworth - avain pakoon"
+    assert first.availability_fi[0].provider == "Netflix"
+
+
+def test_providers_count_each_title_once(catalogue: MongoTitleRepository) -> None:
+    providers = [(p.provider, p.titles) for p in catalogue.providers()]
+    assert providers == [("Netflix", 2), ("Viaplay", 1)]
+
+
+def test_indexes_are_created_once_in_one_call(repository: MongoTitleRepository) -> None:
+    repository.ensure_indexes()
+    repository.ensure_indexes()  # again, as every API start does: nothing changes
+
+    names = {index["name"] for index in repository._titles.list_indexes()}
+    assert {
+        "ids.imdb_1",
+        "type_1_ids.tmdb_1",
+        "ids.wikidata_1",
+        "list_order",
+        "title_text",
+    } <= names

@@ -13,7 +13,7 @@ terraform/
 | Root | What it holds | State |
 |---|---|---|
 | `bootstrap/` | Terraform state bucket, Workload Identity Federation for GitHub Actions, the read-only CI service account, the deploy service account (usable only by `deploy.yml` on `main`), the €10/month billing budget | `gs://katalogi-dev-tfstate/bootstrap` |
-| `envs/dev/` | Raw-zone bucket; BigQuery datasets and raw tables; the `title-changed` topic with its BigQuery and push subscriptions; Secret Manager secrets; Artifact Registry; one service account per workload; the Cloud Run jobs (`ingest-*`, `transform`, `publish`) and the `serving-sync` service; the `daily-pipeline` workflow and its schedule; the MongoDB Atlas project and cluster | `gs://katalogi-dev-tfstate/envs/dev` |
+| `envs/dev/` | Raw-zone bucket; BigQuery datasets and raw tables; the `title-changed` topic with its BigQuery and push subscriptions; Secret Manager secrets; Artifact Registry; one service account per workload; the Cloud Run jobs (`ingest-*`, `transform`, `publish`), the `serving-sync` service and the public `api` service with its generated API key; the `daily-pipeline` workflow and its schedule; the MongoDB Atlas project and cluster | `gs://katalogi-dev-tfstate/envs/dev` |
 
 | Module | Creates |
 |---|---|
@@ -121,7 +121,9 @@ Secret values never land in state. Terraform creates the secrets and their acces
 TMDB token is added by hand (step 7). The Mongo connection string is written by the
 `mongodb_atlas` module as a write-only argument, with a password that is generated during the
 apply and stored nowhere else. Rotate it by raising the module's `password_version`
-([ADR-0008](../docs/adr/0008-mongodb-atlas-access.md)).
+([ADR-0008](../docs/adr/0008-mongodb-atlas-access.md)). The API key is generated the same way
+(`envs/dev/api.tf`); rotate it by raising `api_key_version`, then share the new key with its
+callers ([ADR-0009](../docs/adr/0009-api-on-cloud-run.md)).
 
 ## CI
 
@@ -140,10 +142,11 @@ service account too, so CI can see Atlas drift but not change Atlas.
 
 [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) ships code, not
 infrastructure: on every merge to `main` that changes the app or dbt, it builds both images,
-pushes them to Artifact Registry and rolls them out to the jobs and `serving-sync`
-([`scripts/deploy.sh`](../scripts/deploy.sh)). It runs as `ci-deploy`, which GCP only lets this
-workflow file on `main` use. That account can push images, update those jobs and services, and
-nothing else.
+pushes them to Artifact Registry, rolls them out to the jobs, `serving-sync` and the API
+([`scripts/deploy.sh`](../scripts/deploy.sh)), then runs the API's tests against dev
+(`tests/dev`, read-only). It runs as `ci-deploy`, which GCP only lets this workflow file on
+`main` use. That account can push images, update those jobs and services, read the API key
+for the tests, and nothing else.
 
 ## Security
 
@@ -162,7 +165,9 @@ nothing else.
 
 Everything here is free tier or close to it at the 3,000-title scope:
 
-- **Cloud Run** jobs run for a few minutes a day, and `serving-sync` scales to zero.
+- **Cloud Run** jobs run for a few minutes a day; `serving-sync` and the API scale to zero.
+  The API is public, so anyone's requests count: the first 2 million a month are free, and
+  it runs at most 3 instances ([ADR-0009](../docs/adr/0009-api-on-cloud-run.md)).
 - **Workflows and Cloud Scheduler** run one execution a day (both have free tiers).
 - **BigQuery** load jobs are free, and queries read well under 1 GB a day.
 - **Atlas M0** is free.

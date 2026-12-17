@@ -74,8 +74,11 @@ class Lineage(_Model):
     updated_at: datetime
 
 
+KATALOGI_ID_PATTERN = r"^kt_[0-9a-f]{16}$"
+
+
 class GoldenTitle(_Model):
-    katalogi_id: str = Field(pattern=r"^kt_[0-9a-f]{16}$", examples=["kt_3a1f0c9e8b7d6a52"])
+    katalogi_id: str = Field(pattern=KATALOGI_ID_PATTERN, examples=["kt_3a1f0c9e8b7d6a52"])
     type: TitleType
     ids: ExternalIds
     title: TitleNames
@@ -89,3 +92,22 @@ class GoldenTitle(_Model):
     availability_fi: list[Availability] = Field(default_factory=list)
     match: MatchInfo
     lineage: Lineage
+
+
+class TitleSummary(_Model):
+    """A title in a list: enough to show and filter it. `GET /titles/{katalogi_id}` has the rest."""
+
+    katalogi_id: str = Field(pattern=KATALOGI_ID_PATTERN, examples=["kt_3a1f0c9e8b7d6a52"])
+    type: TitleType
+    ids: ExternalIds
+    title: TitleNames
+    year: int | None = None
+    runtime_min: int | None = None
+    genres: list[str] = Field(default_factory=list)
+    ratings: Ratings = Field(default_factory=Ratings)
+    availability_fi: list[Availability] = Field(default_factory=list)
+
+
+class ProviderCount(_Model):
+    provider: str = Field(examples=["Netflix"])
+    titles: int = Field(description="Titles available on this provider in any way.")
