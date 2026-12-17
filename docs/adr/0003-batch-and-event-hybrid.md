@@ -19,7 +19,7 @@ deliver late, deliver twice or deliver out of order.
 2. **Events carry data, not just ids.** Each `title-changed` event holds the parsed TMDB
    snapshot (`katalogi.events.TitleChanged`), published only after the raw row is stored. The
    subscriber needs no call back to TMDB or BigQuery.
-3. **Events update only what TMDB owns.** Under the field precedence (CLAUDE.md section 6),
+3. **Events update only what TMDB owns.** Under the field precedence (ADR-0002),
    serving-sync sets overviews, people, the TMDB rating, Finnish availability, and the English
    and Finnish titles when TMDB has one. Fields IMDb or Wikidata own wait for the batch, and so
    do titles not yet in the store: a new title needs matching first.

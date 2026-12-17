@@ -1,7 +1,7 @@
 """serving-sync: apply title-changed events to the serving store between daily publishes.
 
 An event carries TMDB's latest view of one title. Only the fields TMDB owns under the field
-precedence (CLAUDE.md section 6) change here: overviews, people, the TMDB rating, Finnish
+precedence (ADR-0002) change here: overviews, people, the TMDB rating, Finnish
 availability, and the English and Finnish titles when TMDB has them. Fields IMDb or Wikidata
 own wait for the next daily publish, as do titles not in the store yet (a new title needs
 matching first).

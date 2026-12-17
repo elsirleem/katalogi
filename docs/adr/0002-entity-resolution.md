@@ -74,3 +74,15 @@ as if it had no id link, in both builds (details in `docs/MIGRATION.md`):
 The 4 disagreements are all just above the 0.85 threshold in Python and just below it in
 SQL. SQL never accepts a match that Python rejects. A dbt unit test runs the Python unit
 test's cases through the SQL model, so the two can't drift apart unnoticed.
+
+## Field precedence
+
+Once titles are matched, each field of the golden record comes from one source in a fixed order. This is implemented in `katalogi.matching.golden` and in `golden_titles.sql`.
+
+| Field | Order |
+|---|---|
+| Finnish title | TMDB `fi-FI` → IMDb `akas` with region FI → none |
+| Finnish overview | TMDB `fi-FI` → machine translation, flagged `fi_ai_generated` (ADR-0010) |
+| Ratings | IMDb and TMDB both kept, never merged |
+| Runtime, year | IMDb → TMDB |
+| Availability in Finland | TMDB watch providers only |
