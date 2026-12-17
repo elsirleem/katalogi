@@ -263,3 +263,17 @@ def test_list_returns_summaries(catalogue: MongoTitleRepository) -> None:
 def test_providers_count_each_title_once(catalogue: MongoTitleRepository) -> None:
     providers = [(p.provider, p.titles) for p in catalogue.providers()]
     assert providers == [("Netflix", 2), ("Viaplay", 1)]
+
+
+def test_indexes_are_created_once_in_one_call(repository: MongoTitleRepository) -> None:
+    repository.ensure_indexes()
+    repository.ensure_indexes()  # again, as every API start does: nothing changes
+
+    names = {index["name"] for index in repository._titles.list_indexes()}
+    assert {
+        "ids.imdb_1",
+        "type_1_ids.tmdb_1",
+        "ids.wikidata_1",
+        "list_order",
+        "title_text",
+    } <= names
