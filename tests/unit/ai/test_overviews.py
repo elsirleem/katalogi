@@ -135,3 +135,9 @@ def test_appending_never_creates_the_table() -> None:
     assert table == "p.ai.fi_overviews"
     assert config.create_disposition == bigquery.CreateDisposition.CREATE_NEVER
     assert config.write_disposition == bigquery.WriteDisposition.WRITE_APPEND
+
+
+def test_only_characters_past_the_free_tier_are_billed() -> None:
+    assert overviews.billable(499_000) == 0
+    assert overviews.billable(500_250) == 250
+    assert overviews.usd(1_000_000) == 20.0
