@@ -42,3 +42,8 @@ output "atlas_cluster_host" {
   description = "Atlas cluster SRV host (credentials are in the mongo-uri secret)."
   value       = module.atlas.cluster_host
 }
+
+output "api_url" {
+  description = "Public URL of the API (send the key from the api-key secret in X-API-Key)."
+  value       = module.api.uri
+}
