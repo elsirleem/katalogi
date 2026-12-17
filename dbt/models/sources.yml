@@ -18,3 +18,13 @@ sources:
         description: >
           TMDB responses as received. Daily runs only fetch changed and new titles, so the
           current version of a title is its latest row on or before the run date.
+
+  - name: ai
+    description: AI outputs written outside dbt (ADR-0010).
+    schema: ai
+    tables:
+      - name: fi_overviews
+        description: >
+          Finnish overviews machine-translated from English by the ai-overviews job, one row
+          per translation. source_sha256 is the hash of the English text it was made from,
+          so a changed English overview isn't matched with an old translation.

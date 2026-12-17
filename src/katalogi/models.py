@@ -72,6 +72,11 @@ class MatchInfo(_Model):
 class Lineage(_Model):
     sources: list[SourceName]
     updated_at: datetime
+    ai_generator: str | None = Field(
+        None,
+        description="What wrote `overview.fi` when it's AI-made, with its version.",
+        examples=["cloud-translation-v3/nmt@1"],
+    )
 
 
 KATALOGI_ID_PATTERN = r"^kt_[0-9a-f]{16}$"
@@ -111,3 +116,17 @@ class TitleSummary(_Model):
 class ProviderCount(_Model):
     provider: str = Field(examples=["Netflix"])
     titles: int = Field(description="Titles available on this provider in any way.")
+
+
+class ScoredTitle(TitleSummary):
+    score: float = Field(description="Cosine similarity of the embeddings: 1 is identical.")
+
+
+class SimilarTitles(_Model):
+    katalogi_id: str
+    items: list[ScoredTitle]
+
+
+class SearchResults(_Model):
+    query: str
+    items: list[ScoredTitle]

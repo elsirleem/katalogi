@@ -61,3 +61,27 @@ variable "api_max_instances" {
   type        = number
   default     = 3
 }
+
+variable "bigquery_daily_query_mib" {
+  description = "Most query bytes (MiB) the whole project may process per day: 30 GiB x 31 days stays inside the free 1 TiB a month."
+  type        = number
+  default     = 30720
+}
+
+variable "bigquery_daily_query_mib_per_user" {
+  description = "Most query bytes (MiB) any one identity may process per day, so the public API can't starve the nightly build."
+  type        = number
+  default     = 10240
+}
+
+variable "ai_overviews_per_run" {
+  description = "Most Finnish overviews the ai-overviews job translates per run (the brief's per-run cap on AI calls)."
+  type        = number
+  default     = 50
+}
+
+variable "embedding_endpoint" {
+  description = "Vertex AI embedding model behind ai.embedding_model (dbt's embedding_endpoint must match)."
+  type        = string
+  default     = "gemini-embedding-001"
+}

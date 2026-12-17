@@ -14,7 +14,7 @@ from katalogi.events import EventPublisher, NullPublisher, PubSubPublisher
 from katalogi.ingest import imdb as imdb_ingest
 from katalogi.ingest import tmdb as tmdb_ingest
 from katalogi.ingest import wikidata as wikidata_ingest
-from katalogi.marts import golden_titles_table
+from katalogi.marts import golden_titles_table, similar_titles_table
 from katalogi.matching import build as build_job
 from katalogi.serving import publish as publish_job
 from katalogi.serving.mongo import MongoTitleRepository
@@ -97,9 +97,35 @@ def publish(settings: Settings, run_date: date) -> None:
 
     client = bigquery.Client(project=settings.gcp_project_id, location=settings.gcp_location)
     table = golden_titles_table(settings.gcp_project_id, settings.bigquery_marts_dataset)
+    similar = similar_titles_table(settings.gcp_project_id, settings.bigquery_marts_dataset)
     try:
         with MongoTitleRepository.from_settings(settings) as repository:
-            publish_job.run(client, table, repository)
+            publish_job.run(client, table, repository, similar_table=similar)
+    finally:
+        client.close()  # type: ignore[no-untyped-call]
+
+
+def ai_overviews(settings: Settings, run_date: date) -> None:
+    if not settings.gcp_project_id:
+        raise RuntimeError("ai-overviews reads and writes BigQuery: set GCP_PROJECT_ID")
+    from google.cloud import bigquery  # only cloud runs need the GCP clients
+
+    from katalogi.ai import overviews
+
+    project = settings.gcp_project_id
+    client = bigquery.Client(project=project, location=settings.gcp_location)
+    store = overviews.BigQueryOverviewStore(
+        client,
+        golden_table=golden_titles_table(project, settings.bigquery_marts_dataset),
+        overviews_table=f"{project}.{settings.bigquery_ai_dataset}.fi_overviews",
+    )
+    try:
+        overviews.run(
+            store,
+            overviews.CloudTranslator(project),
+            per_run=settings.ai_overviews_per_run,
+            monthly_characters=settings.ai_translation_monthly_characters,
+        )
     finally:
         client.close()  # type: ignore[no-untyped-call]
 
@@ -109,6 +135,7 @@ STEPS: dict[str, tuple[Step, str]] = {
     "ingest-wikidata": (ingest_wikidata, "Look up Wikidata ids for those titles"),
     "ingest-tmdb": (ingest_tmdb, "Fetch TMDB details (Finnish text, people, availability)"),
     "build": (build, "Local only: match sources and publish golden records to MongoDB"),
+    "ai-overviews": (ai_overviews, "Cloud only: machine-translate missing Finnish overviews"),
     "publish": (publish, "Cloud only: copy marts.golden_titles (built by dbt) to MongoDB"),
 }
 # `katalogi run`: the local pipeline. Wikidata goes before TMDB: it supplies most TMDB ids.

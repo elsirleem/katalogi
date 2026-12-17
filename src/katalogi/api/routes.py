@@ -11,14 +11,18 @@ from katalogi.api.deps import Repo
 from katalogi.api.errors import ErrorResponse
 from katalogi.api.health import MongoCheck
 from katalogi.api.pagination import TitlePage, fetch_page
+from katalogi.api.search import SearchUnavailable, SemanticSearch
 from katalogi.models import (
     KATALOGI_ID_PATTERN,
     AvailabilityType,
     GoldenTitle,
     ProviderCount,
+    ScoredTitle,
+    SearchResults,
+    SimilarTitles,
     TitleType,
 )
-from katalogi.serving.mongo import ExternalSource, TitleFilter
+from katalogi.serving.mongo import ExternalSource, Neighbour, TitleFilter, TitleRepository
 
 log = structlog.get_logger(__name__)
 
@@ -56,6 +60,24 @@ class HealthResponse(BaseModel):
 health_router = APIRouter(tags=["ops"])
 titles_router = APIRouter(prefix="/titles", tags=["titles"], responses=ERRORS)
 availability_router = APIRouter(prefix="/availability", tags=["availability"], responses=ERRORS)
+search_router = APIRouter(
+    prefix="/search",
+    tags=["search"],
+    responses={
+        401: ERRORS[401],
+        503: {"model": ErrorResponse, "description": "Search is over a usage limit or down"},
+    },
+)
+
+
+def scored(repo: TitleRepository, neighbours: list[Neighbour]) -> list[ScoredTitle]:
+    """Summaries of these titles in the same order, each with its score."""
+    summaries = {t.katalogi_id: t for t in repo.summaries([n.katalogi_id for n in neighbours])}
+    return [
+        ScoredTitle(**summaries[n.katalogi_id].model_dump(), score=n.score)
+        for n in neighbours
+        if n.katalogi_id in summaries
+    ]
 
 
 @health_router.get(
@@ -114,6 +136,21 @@ def get_title_by_external_id(
     return title
 
 
+@titles_router.get("/{katalogi_id}/similar", response_model=SimilarTitles)
+def similar_titles(
+    katalogi_id: KatalogiId, repo: Repo, limit: Annotated[int, Query(ge=1, le=10)] = 10
+) -> SimilarTitles:
+    """The titles nearest this one by embedding of names, genres and overview.
+
+    Computed nightly with BigQuery VECTOR_SEARCH, so this is a plain lookup. Empty until the
+    title's first nightly build with embeddings.
+    """
+    neighbours = repo.similar(katalogi_id)
+    if neighbours is None:
+        raise HTTPException(404, f"No title with id {katalogi_id}")
+    return SimilarTitles(katalogi_id=katalogi_id, items=scored(repo, neighbours[:limit]))
+
+
 @titles_router.get("/{katalogi_id}", response_model=GoldenTitle)
 def get_title(katalogi_id: KatalogiId, repo: Repo) -> GoldenTitle:
     """The full golden record for one title."""
@@ -151,3 +188,28 @@ def titles_on_provider(
 def list_providers(repo: Repo, region: Region = "FI") -> list[ProviderCount]:
     """Every provider with titles in Finland, and how many, most first."""
     return repo.providers()
+
+
+@search_router.get("/semantic", response_model=SearchResults)
+def semantic_search(
+    request: Request,
+    repo: Repo,
+    q: Annotated[
+        str,
+        Query(
+            min_length=2,
+            max_length=200,
+            examples=["dark nordic crime series"],
+            description="What you're looking for, in your own words (English or Finnish).",
+        ),
+    ],
+    limit: Annotated[int, Query(ge=1, le=20)] = 10,
+) -> SearchResults:
+    """Titles whose meaning is closest to the query: a BigQuery VECTOR_SEARCH over every
+    title's embedding. Slower than the other endpoints (about 1-3 s), and capped per day."""
+    search: SemanticSearch = request.app.state.semantic_search
+    try:
+        neighbours = search.nearest(q, limit)
+    except SearchUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return SearchResults(query=q, items=scored(repo, neighbours))

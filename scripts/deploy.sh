@@ -20,7 +20,7 @@ gcloud auth configure-docker "${region}-docker.pkg.dev" --quiet
 docker buildx build --platform linux/amd64 --push --tag "$app_image" .
 docker buildx build --platform linux/amd64 --push --tag "$dbt_image" dbt
 
-for job in ingest-imdb ingest-wikidata ingest-tmdb publish; do
+for job in ingest-imdb ingest-wikidata ingest-tmdb ai-overviews publish; do
   gcloud run jobs update "$job" --image "$app_image" --region "$region" --project "$project" --quiet
 done
 gcloud run jobs update transform --image "$dbt_image" --region "$region" --project "$project" --quiet
