@@ -206,6 +206,9 @@ class BigQueryOverviewStore:
         config = bigquery.LoadJobConfig(
             schema=self._client.get_table(self._overviews).schema,
             write_disposition=bigquery.WriteDisposition.WRITE_APPEND,
+            # Terraform owns the table. Without this, BigQuery wants permission to create
+            # tables in the dataset, and the job may only append to this one.
+            create_disposition=bigquery.CreateDisposition.CREATE_NEVER,
         )
         # A load job, not streaming: free, and the rows are queryable at once.
         self._client.load_table_from_json(rows, self._overviews, job_config=config).result()
