@@ -1,7 +1,9 @@
 import hashlib
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
+
+from google.cloud import bigquery
 
 from katalogi.ai import overviews
 from katalogi.ai.overviews import Candidate
@@ -99,3 +101,37 @@ def test_nothing_to_translate_writes_nothing() -> None:
     assert overviews.run(store, translator, per_run=50, monthly_characters=400_000).translated == 0
     assert store.appended == []
     assert translator.requests == []
+
+
+class FakeLoadJob:
+    def result(self) -> None:
+        return None
+
+
+class FakeBigQuery:
+    def __init__(self) -> None:
+        self.loads: list[tuple[list[dict[str, Any]], str, Any]] = []
+
+    def get_table(self, table: str) -> Any:
+        return type("Table", (), {"schema": []})()
+
+    def load_table_from_json(
+        self, rows: list[dict[str, Any]], table: str, job_config: Any
+    ) -> FakeLoadJob:
+        self.loads.append((rows, table, job_config))
+        return FakeLoadJob()
+
+
+def test_appending_never_creates_the_table() -> None:
+    # The job may write to ai.fi_overviews only: creating a table would need more access.
+    client = FakeBigQuery()
+    store = overviews.BigQueryOverviewStore(
+        cast(bigquery.Client, client), "p.marts.golden_titles", "p.ai.fi_overviews"
+    )
+
+    store.append([{"katalogi_id": "kt_0000000000000001"}])
+
+    [(_, table, config)] = client.loads
+    assert table == "p.ai.fi_overviews"
+    assert config.create_disposition == bigquery.CreateDisposition.CREATE_NEVER
+    assert config.write_disposition == bigquery.WriteDisposition.WRITE_APPEND
