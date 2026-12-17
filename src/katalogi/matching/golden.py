@@ -70,5 +70,5 @@ def build_golden(match: Match, wikidata: WikidataIds | None, updated_at: datetim
         ),
         availability_fi=list(tmdb.availability_fi),
         match=MatchInfo(method=match.method, confidence=match.confidence),
-        lineage=Lineage(sources=sources, updated_at=updated_at),
+        lineage=Lineage(sources=sources, updated_at=updated_at, ai_generator=None),  # no AI locally
     )
