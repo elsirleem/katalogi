@@ -10,34 +10,21 @@ retrying can't fix a bad message, so it is logged and dropped. Any other failure
 unreachable, say) is a 500, and Pub/Sub retries with backoff.
 """
 
-import base64
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import structlog
 from fastapi import FastAPI, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
 
 from katalogi import __version__
 from katalogi.config import Settings, get_settings
 from katalogi.events import TitleChanged
 from katalogi.log import configure_logging
+from katalogi.pubsub import PushEnvelope
 from katalogi.serving.mongo import MongoTitleRepository
 from katalogi.serving.sync import SyncStore, handle
 
 log = structlog.get_logger("katalogi.serving_sync")
-
-
-class PushMessage(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    data: str = ""
-    message_id: str = Field("", alias="messageId")
-
-
-class PushEnvelope(BaseModel):
-    message: PushMessage
-    subscription: str = ""
 
 
 def create_app(settings: Settings | None = None, store: SyncStore | None = None) -> FastAPI:
@@ -63,7 +50,7 @@ def create_app(settings: Settings | None = None, store: SyncStore | None = None)
     def title_changed(envelope: PushEnvelope, request: Request) -> Response:
         message_id = envelope.message.message_id
         try:
-            event = TitleChanged.model_validate_json(base64.b64decode(envelope.message.data))
+            event = TitleChanged.model_validate_json(envelope.message.decoded())
         except ValueError as exc:  # bad base64 or JSON, or not a title-changed event
             log.error("event_unreadable", message_id=message_id, error=str(exc)[:500])
             return Response(status_code=204)

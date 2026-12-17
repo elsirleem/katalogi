@@ -120,7 +120,10 @@ def run(
     golden = [build_golden(m, wikidata_by_imdb.get(m.imdb.imdb_id), now) for m in matches]
 
     repository.ensure_indexes()
-    repository.upsert_many(golden)
+    # Titles that left the scope are removed too, as the cloud publish does.
+    _, removed = repository.replace_catalogue(
+        golden, max_removed_fraction=settings.publish_max_removed_fraction
+    )
     store.replace_partition(
         "match_rejects",
         run_date,
@@ -138,5 +141,5 @@ def run(
         by_method=dict(Counter(m.method for m in matches)),
         reject_reasons=dict(Counter(r.reason for r in rejects)),
     )
-    log.info("build_finished", run_date=run_date.isoformat(), **asdict(stats))
+    log.info("build_finished", run_date=run_date.isoformat(), removed=len(removed), **asdict(stats))
     return stats

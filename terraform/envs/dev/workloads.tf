@@ -15,6 +15,7 @@ locals {
     "pipeline"         = "Daily workflow: runs the jobs in order"
     "pipeline-trigger" = "Cloud Scheduler: starts the daily workflow"
     "pubsub-push"      = "Pub/Sub: pushes events to serving-sync"
+    "budget-guard"     = "Budget kill switch: makes the API private at the budget"
     "katalogi-api"     = "API: serves golden records over HTTPS" # ids need 6+ characters
     "ai-overviews"     = "AI: machine-translates missing Finnish overviews"
   }
@@ -81,7 +82,7 @@ data "google_service_account" "ci_deploy" {
 }
 
 resource "google_service_account_iam_member" "deployer_acts_as" {
-  for_each = toset(["ingest-imdb", "ingest-wikidata", "ingest-tmdb", "transform", "publish", "serving-sync", "katalogi-api", "ai-overviews"])
+  for_each = toset(["ingest-imdb", "ingest-wikidata", "ingest-tmdb", "transform", "publish", "serving-sync", "katalogi-api", "ai-overviews", "budget-guard"])
 
   service_account_id = google_service_account.workload[each.value].name
   role               = "roles/iam.serviceAccountUser"

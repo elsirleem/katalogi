@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the app and dbt images, push them to Artifact Registry, and roll them out to the
-# pipeline jobs, serving-sync and the API. CI runs this on every merge to main; `make deploy-dev`
-# runs it from a laptop. Infrastructure is not touched: that's `terraform apply`.
+# pipeline jobs, serving-sync, budget-guard and the API. CI runs this on every merge to main;
+# `make deploy-dev` runs it from a laptop. Infrastructure is not touched: that's `terraform apply`.
 #
 # Usage: PROJECT_ID=<project> [REGION=<region>] scripts/deploy.sh [tag]
 # Default tag: the current commit (with -dirty if the working tree has changes).
@@ -24,7 +24,7 @@ for job in ingest-imdb ingest-wikidata ingest-tmdb ai-overviews publish; do
   gcloud run jobs update "$job" --image "$app_image" --region "$region" --project "$project" --quiet
 done
 gcloud run jobs update transform --image "$dbt_image" --region "$region" --project "$project" --quiet
-for service in serving-sync api; do
+for service in serving-sync budget-guard api; do
   gcloud run services update "$service" --image "$app_image" --region "$region" \
     --project "$project" --quiet
 done

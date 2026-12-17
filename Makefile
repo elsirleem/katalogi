@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format test test-integration up ingest logs down tf-fmt tf-validate plan-dev apply-dev deploy-dev pipeline-dev test-dev bench-dev ai-costs-dev
+.PHONY: help install lint format test test-integration up ingest logs down tf-fmt tf-validate plan-dev apply-dev deploy-dev pipeline-dev test-dev bench-dev ai-costs-dev alerts-dev
 
 # Terraform roots and modules that tf-validate checks.
 TF_DIRS := terraform/bootstrap terraform/envs/dev $(wildcard terraform/modules/*)
@@ -79,6 +79,9 @@ test-dev: ## Run the API tests against the deployed dev API (read-only; CI runs 
 
 bench-dev: ## Time id lookups on the dev API, client and app side (target: p95 < 200 ms)
 	@$(DEV_API_ENV) uv run katalogi bench
+
+alerts-dev: ## Alerts opened or closed in the last week (from the alerts topic), newest first
+	@uv run python -I scripts/alerts.py $(DEV_PROJECT)
 
 ai-costs-dev: ## The AI cost lines of every run in the last day: translations, then embeddings
 	@gcloud logging read 'jsonPayload.event="ai_cost"' --project=$(DEV_PROJECT) --freshness=1d \

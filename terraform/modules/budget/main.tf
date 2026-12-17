@@ -29,5 +29,14 @@ resource "google_billing_budget" "this" {
     }
   }
 
-  # No all_updates_rule: alerts then go by email to the billing account's admins and users.
+  # Without a topic, alerts go by email to the billing account's admins and users. With one,
+  # they still do, and the budget's status is also published there several times a day.
+  dynamic "all_updates_rule" {
+    for_each = var.pubsub_topic == null ? [] : [var.pubsub_topic]
+    content {
+      pubsub_topic                   = all_updates_rule.value
+      schema_version                 = "1.0"
+      disable_default_iam_recipients = false # keep the emails
+    }
+  }
 }

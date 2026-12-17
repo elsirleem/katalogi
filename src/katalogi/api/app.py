@@ -11,6 +11,7 @@ from katalogi import __version__
 from katalogi.api.deps import request_context, require_api_key
 from katalogi.api.errors import install_error_handlers
 from katalogi.api.health import MongoCheck
+from katalogi.api.limits import RateLimiter, limits
 from katalogi.api.routes import (
     availability_router,
     health_router,
@@ -29,6 +30,9 @@ Golden records for movies and series, merged from TMDB, IMDb and Wikidata.
 
 Send your key in the `X-API-Key` header. Every response carries an `X-Request-ID`;
 send your own to correlate logs.
+
+Each caller has a limit on requests a minute, and a lower one for semantic search. Over a
+limit, the answer is 429 with a `Retry-After` header.
 """
 
 
@@ -67,6 +71,10 @@ def create_app(
     app.state.settings = settings
     app.state.mongo_check = MongoCheck()
     app.state.semantic_search = search or BigQuerySemanticSearch(settings)
+    # Added first, so it runs inside request_context: a 429 still gets its request id.
+    app.middleware("http")(
+        RateLimiter(limits(settings.rate_limit_per_minute, settings.semantic_search_per_minute))
+    )
     app.middleware("http")(request_context)
     install_error_handlers(app)
     app.include_router(health_router)
