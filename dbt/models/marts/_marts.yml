@@ -23,3 +23,24 @@ models:
               arguments:
                 values:
                   [no_tmdb_match, type_mismatch, duplicate_link, no_candidate, low_confidence]
+  - name: title_embeddings
+    description: >
+      One Vertex AI embedding per golden title (gemini-embedding-001, 768 dimensions), of its
+      names, type, year, genres and overview. Refreshed incrementally: only changed text is
+      re-embedded.
+    columns:
+      - name: katalogi_id
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('golden_titles')
+                field: katalogi_id
+      - name: embedding
+        data_tests: [not_null]
+  - name: title_similar
+    description: Each title's nearest neighbours by embedding, for GET /titles/{id}/similar.
+    columns:
+      - name: katalogi_id
+        data_tests: [unique, not_null]

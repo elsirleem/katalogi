@@ -16,6 +16,19 @@ vars:
   match_min_confidence: 0.85
   # A build matching fewer in-scope IMDb titles than this fails its test.
   min_match_rate: 0.95
+  # Embeddings (ADR-0010): Vertex AI model behind ai.embedding_model, vector size, price
+  # for the cost log, and a cap on titles sent per run (the rest follow on the next run).
+  embedding_endpoint: gemini-embedding-001
+  embedding_dimensions: 768
+  embedding_usd_per_million_tokens: 0.15
+  embedding_max_per_run: 5000
+  # Neighbours kept per title for GET /titles/{id}/similar.
+  similar_titles: 10
+
+on-run-start:
+  - "{{ create_embedding_model() }}"
+on-run-end:
+  - "{{ log_ai_costs(results) }}"
 
 models:
   katalogi:
