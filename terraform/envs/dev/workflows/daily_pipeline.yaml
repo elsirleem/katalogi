@@ -1,7 +1,7 @@
-# Daily pipeline (ADR-0007): ingest IMDb, Wikidata and TMDB, translate missing Finnish
-# overviews, build with dbt (including embeddings), publish to MongoDB. Each step runs a
-# Cloud Run job and waits for it to finish. The first failure stops the run, so a half-built
-# day is never published.
+# Daily pipeline (ADR-0007): ingest IMDb, Wikidata and TMDB, check they're fresh, translate
+# missing Finnish overviews, build with dbt (including embeddings), publish to MongoDB. Each
+# step runs a Cloud Run job and waits for it to finish. The first failure stops the run, so a
+# half-built day is never published.
 #
 # Argument: {"run_date": "YYYY-MM-DD"} runs (or re-runs) that day. Default: today in UTC.
 # Every job replaces its own data for the date, so re-running a day is safe.
@@ -47,6 +47,15 @@ main:
           region: ${region}
           job: ingest-tmdb
           job_args: ["ingest-tmdb", "--date", "${run_date}"]
+    # Fails the run if a source's newest data is over 36 h old, even when its ingest job
+    # "succeeded" (dbt/models/sources.yml).
+    - check_freshness:
+        call: run_job
+        args:
+          project: ${project}
+          region: ${region}
+          job: transform
+          job_args: ["source", "freshness"]
     # Before dbt, so tonight's build already includes the new translations (ADR-0010).
     - ai_overviews:
         call: run_job
