@@ -76,7 +76,8 @@ follow_untyped_imports = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["-ra", "--strict-markers", "--strict-config", "-m", "not integration"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "-m", "not integration and not dev"]
 markers = [
     "integration: needs the local databases (`make up`); run with `make test-integration`",
+    "dev: calls the API deployed in the dev environment; run with `make test-dev`",
 ]

@@ -49,3 +49,15 @@ variable "pipeline_time_zone" {
   type        = string
   default     = "Europe/Helsinki"
 }
+
+variable "api_key_version" {
+  description = "Raise to generate a new API key (the old one stops working on the next API revision)."
+  type        = number
+  default     = 1
+}
+
+variable "api_max_instances" {
+  description = "Most API instances Cloud Run may run at once: caps the bill under load."
+  type        = number
+  default     = 3
+}
