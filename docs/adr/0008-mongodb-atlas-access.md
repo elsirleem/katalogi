@@ -5,7 +5,7 @@
 
 ## Context
 
-The serving store is MongoDB Atlas on the free M0 tier (the brief's choice; ADR-0001, due in Phase 7, compares it with Firestore), reached from Cloud Run (the
+The serving store is MongoDB Atlas on the free M0 tier (the brief's choice; [ADR-0001](0001-serving-store-mongodb-atlas.md) compares it with Firestore), reached from Cloud Run (the
 publish job, serving-sync, later the API). Atlas only accepts connections from its IP access
 list. Cloud Run has no fixed outbound IP unless traffic goes through a VPC and Cloud NAT with a
 reserved address (about €30 a month), and private connectivity (VPC peering or Private Service
