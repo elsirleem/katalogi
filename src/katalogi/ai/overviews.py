@@ -127,15 +127,24 @@ def run(
         step="ai-overviews",
         method=f"{METHOD}@{METHOD_VERSION}",
         translated=result.translated,
-        waiting=len(candidates) - result.translated,
         characters=characters,
         month_characters=result.month_characters,
         free_monthly_characters=FREE_MONTHLY_CHARACTERS,
-        # What these characters would cost past the free tier; inside it, nothing is billed.
-        list_price_usd=round(characters * LIST_USD_PER_MILLION_CHARACTERS / 1_000_000, 4),
+        # What these characters would cost at list price, and what is billed: only the part
+        # of the month past the free tier (never, while the budget stays below it).
+        list_price_usd=usd(characters),
+        billed_usd=usd(billable(used + characters) - billable(used)),
         stopped_by_budget=result.stopped_by_budget,
     )
     return result
+
+
+def billable(month_characters: int) -> int:
+    return max(0, month_characters - FREE_MONTHLY_CHARACTERS)
+
+
+def usd(characters: int) -> float:
+    return round(characters * LIST_USD_PER_MILLION_CHARACTERS / 1_000_000, 4)
 
 
 class CloudTranslator:
